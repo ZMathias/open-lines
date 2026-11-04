@@ -1,0 +1,11 @@
+{
+  "name": "arcade-lines-port",
+  "version-string": "0.1.0",
+  "description": "Open-source C++/SDL3 reimplementation of Arcade Lines",
+  "dependencies": [
+    "sdl3",
+    "sdl3-ttf",
+    "libopenmpt",
+    "libvorbis"
+  ]
+}

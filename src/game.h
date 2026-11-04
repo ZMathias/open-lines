@@ -1,0 +1,164 @@
+#pragma once
+#include "level.h"
+
+#include <array>
+#include <random>
+#include <string>
+#include <vector>
+
+enum class PieceKind {
+    Empty,
+    Regular,
+    TwoColor,
+    Joker,
+    Dynamite,
+    Bucket,
+    Multiplier,
+    Hourglass,
+    Fan,
+    Magnet
+};
+
+struct Piece {
+    PieceKind kind = PieceKind::Empty;
+    int color = -1;
+    int color2 = -1;
+    int mult = 1;
+
+    bool empty() const { return kind == PieceKind::Empty; }
+    bool movable() const { return !empty() && kind != PieceKind::Fan; }
+    bool wildcard() const {
+        return !empty() && kind != PieceKind::Regular && kind != PieceKind::TwoColor;
+    }
+    bool matches(int c) const {
+        if (empty()) return false;
+        if (kind == PieceKind::Regular) return color == c;
+        if (kind == PieceKind::TwoColor) return color == c || color2 == c;
+        return true;
+    }
+    bool hasRealColor(int c) const {
+        if (kind == PieceKind::Regular) return color == c;
+        if (kind == PieceKind::TwoColor) return color == c || color2 == c;
+        return false;
+    }
+};
+
+struct Cell { int x = 0; int y = 0; };
+
+struct Match {
+    std::vector<Cell> cells;
+    int color = 0;
+    bool diagonal = false;
+};
+
+struct Explosion { int x = 0; int y = 0; float t = 0; };
+struct SpawnAnim { int x = 0; int y = 0; float t = 0; };
+
+class Game {
+public:
+    enum class Event { Move, Clear, Explosion, Combo, Fan, Hourglass, Bucket, Invalid, GameOver };
+
+    static constexpr int N = 9;
+
+    Game();
+
+    void start(const LevelData& level);
+
+    const LevelData& level() const { return level_; }
+    const Piece& at(int x, int y) const { return board_[y][x]; }
+    // Shortest 4-connected path through empty cells. Includes the source and
+    // target cells. Empty if the move is illegal or unreachable.
+    std::vector<Cell> findPath(int fx, int fy, int tx, int ty) const;
+    std::vector<Cell> reachableCells(int fx, int fy) const;
+    bool canMove(int fx, int fy, int tx, int ty) const;
+    bool move(int fx, int fy, int tx, int ty);
+    bool undo();
+
+    void tick(float dt);
+    void updateAnimations(float dt);
+
+    int score() const { return score_; }
+    int combo() const { return combo_; }
+    int moves() const { return moves_; }
+    int timeLeft() const { return timeLeft_; }
+    int undoLeft() const { return undoLeft_; }
+    int nextNewBalls() const { return nextNewBalls_; }
+    int currentNewBalls() const { return currentNewBalls_; }
+    bool gameOver() const { return gameOver_; }
+    bool timeBased() const { return level_.timeBased; }
+    const std::vector<Piece>& preview() const { return preview_; }
+
+    const std::vector<Explosion>& explosions() const { return explosions_; }
+    const std::vector<SpawnAnim>& spawnAnims() const { return spawnAnims_; }
+
+    struct MoveAnim {
+        bool active = false;
+        float t = 0;
+        float duration = 0.16f;
+        int fx = 0, fy = 0, tx = 0, ty = 0;
+        Piece piece;
+        std::vector<Cell> path;
+    };
+    const MoveAnim& moveAnim() const { return moveAnim_; }
+
+    std::vector<Event> takeEvents();
+
+    // For tests / tooling.
+    void setSeed(uint32_t seed);
+    uint32_t seed() const { return seed_; }
+
+private:
+    struct UndoState {
+        Piece board[N][N];
+        int score = 0;
+        int combo = 0;
+        int moves = 0;
+        int timeLeft = 0;
+        int undoLeft = 0;
+        int currentNewBalls = 0;
+        int nextNewBalls = 0;
+        int stepsBallInc = 0;
+        int nextStepsBallInc = 0;
+        std::vector<Piece> preview;
+    };
+
+    Piece spawnPiece();
+    void fillPreview();
+    void placeStartBalls();
+    void resetSchedule();
+    void advanceSchedule();
+    void spawn(int count);
+    std::vector<Match> findMatches() const;
+    void applyMatches(const std::vector<Match>& matches);
+    void addExplosion(int x, int y);
+    bool boardFull() const;
+
+    static int baseScore(int length, bool diagonal);
+    static int rowTimeBonus(int length);
+    static int comboTimeBonus(int combo);
+
+    LevelData level_;
+    Piece board_[N][N];
+    int score_ = 0;
+    int combo_ = 0;
+    int moves_ = 0;
+    int timeLeft_ = 0;
+    int undoLeft_ = 0;
+    bool gameOver_ = false;
+
+    int currentNewBalls_ = 2;
+    int nextNewBalls_ = 2;
+    int stepsBallInc_ = 0;
+    int nextStepsBallInc_ = 0;
+
+    std::vector<Piece> preview_;
+    std::vector<UndoState> undoStack_;
+    std::vector<Explosion> explosions_;
+    std::vector<SpawnAnim> spawnAnims_;
+    std::vector<Event> events_;
+    MoveAnim moveAnim_;
+
+    std::mt19937 rng_;
+    uint32_t seed_ = 1;
+    float timeAccum_ = 0;
+};

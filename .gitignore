@@ -1,0 +1,22 @@
+# Build output
+build/
+out/
+*.o
+*.obj
+*.exe
+*.dll
+*.so
+*.dylib
+arcade-lines
+
+# Local original assets (copyrighted; never commit)
+assets/original/
+
+# Screenshots / temporary output
+*.bmp
+screenshots/
+
+# Editor / OS junk
+.vscode/
+.idea/
+.DS_Store
