@@ -19,8 +19,9 @@ The current version is a playable vertical slice with:
 
 - 9×9 board, click/click movement through connected empty cells (the ball can turn corners), light-blue path preview
 - 5+ matching in rows, columns, and diagonals
-- Original scoring, diagonal bonus, combo multipliers
+- Exact original colour order, two-colour pairs, score table, row multipliers, combo streak, and time bonuses
 - Joker, two-color pieces, fan, dynamite, paint bucket, multipliers, hourglass
+- Exact original spawn weights (`2000 / colours` regular weight, `prob * 10` specials)
 - All eight original mode parameter sets (decrypted from `fpl/*.fpl`)
 - Additional-ball schedule reproduced from the original binary logic
 - Time-based mode with row/combo time bonuses and hourglass
@@ -105,7 +106,23 @@ in light blue.
 
 This matches the original engine's `TAbstractBoard::Flood` /
 `RecursiveFlood` / `AddNeighbourMoveDistance` pathfinding. See
-[`docs/movement.md`](docs/movement.md) for the reverse-engineering notes.
+[`docs/movement.md`](docs/movement.md) for the short version, and
+[`docs/re/02-board-and-movement.md`](docs/re/02-board-and-movement.md) for the
+full annotated analysis.
+
+## Reverse-engineering book
+
+The recovered rules, class map, vtable slots, file formats, scoring tables,
+spawn weights, and open questions are documented in
+[`docs/re/`](docs/re/README.md). The Ghidra database uses readable names such
+as `TAbstractBoard__SearchAndDissolveRow` and `TDynamiteBarJoker__Dissolve`;
+the naming table is in the book's index.
+
+The most useful chapters for contributors are:
+
+- [Ball and special-piece rules](docs/re/03-balls-and-specials.md)
+- [Scoring and combo tables](docs/re/04-scoring-and-combo.md)
+- [Spawn weights and schedule](docs/re/05-spawning.md)
 
 ## Controls
 
@@ -147,6 +164,9 @@ src/
   blowfish.cpp   original .fpl compatibility reader
 tools/
   extract_assets.py
+docs/
+  movement.md    short movement note
+  re/            annotated reverse-engineering book
 assets/
   fonts/         open-source UI font (Noto Sans, OFL)
   original/      your local original data (git-ignored)

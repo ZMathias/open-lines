@@ -1,0 +1,166 @@
+# 07 — Open questions and verification backlog
+
+This chapter is deliberately honest about what is still approximate. Each item
+names the evidence needed and the place in the port that would change.
+
+## High priority
+
+### Fan trigger
+
+The fan's gameplay effect is `TPropellerJoker__Dissolve` (`0x00419f90`), but
+the generic dissolve loop calls vtable slot `+0x48`, and the fan's `+0x48`
+entry is a no-op. The effect lives at `+0x50`. The port calls it when the fan
+is dissolved, which matches the visible result, but the exact trigger point
+(animation frame, blitter callback, or a second dispatch in the board code) is
+not traced.
+
+**Next step:** set a breakpoint on `0x00419f90` in the original and dissolve a
+fan; inspect the call stack.
+
+### Combo persistence
+
+The binary increments `TFivepStatistics + 0x1e4` per dissolved structure and
+multiplies the whole move by it. `TFivepStatistics__EndMove` resets it when a
+move produces no row. The port models this as a streak that persists across
+clearing moves.
+
+The strategy text says “second line doubled, third tripled”, which could also
+mean the multiplier applies per row within a move. The binary's `UpdateScore`
+applies it to the sum. A controlled experiment (clear two rows in one move and
+read the score) would settle it.
+
+**Next step:** use the original's score display with a known board, or trace
+`UpdateScore` with two structures.
+
+### Time bonus indexing
+
+`UpdateScore` adds `timeTable[totalBallsDissolved]` and
+`comboTable[comboCounter]`. The port uses the tables recovered from
+`0x0069e634` and `0x0069e65c`:
+
+```text
+time  = [0,0,0,0,0,0,4,9,15,25]
+combo = [0,0,4,9,15,25,35,50]
+```
+
+The exact cap behaviour (index 9 vs 10, index 7 vs 8) is implemented as
+`min(index, last)`. A time-mode game with a known sequence would confirm it.
+
+### RNG sequence
+
+The original uses `FUN_0042f8d0`, a Borland/Delphi-style generator. The port
+uses `std::mt19937`, so the distribution is exact but the sequence is not.
+Reproducing a recorded game requires identifying the generator and its seed.
+
+**Next step:** decompile `FUN_0042f8d0`, identify the constants, and replace
+`rng_` with a compatible generator behind a flag.
+
+## Medium priority
+
+### Paint-bucket colour and two-colour repaint
+
+`TFivepLevel__RandomBallColor` returns `random() % (regularColors - 1)`. The
+port uses that. `TPaintBucketJoker__SetState` writes only the first colour of a
+two-colour ball (`+0x1e8`), leaving the second (`+0x1f0`). The port does the
+same. The visual result when the first colour becomes equal to the second is
+not separately handled.
+
+### Most-frequent-colour tie-breaking
+
+`TDissolvedStructure__GetMostFrequentColor` counts both colours and returns
+the first maximum in colour-index order. The port does the same. A row with a
+tie (e.g., equal red and blue) would confirm the order.
+
+### Row colour with multiple candidate colours
+
+A run of two-colour balls can be compatible with two colours. The original
+stores the row colour from the first base-colour ball it sees. The port's
+candidate-set model picks the unique base colour, which is equivalent for
+valid runs. A run with two different base colours is not a valid row, so this
+should not diverge.
+
+### Score table beyond 16
+
+The formula is `3 + 2 + … + (size - 4)`. The port extends it by 13 points per
+extra ball. The original loop is the same formula, so this is safe.
+
+### Undo
+
+The original's undo restores the board, score, combo, time, preview, and
+schedule. The port stores these, but not the RNG state or the sub-second time
+accumulator. A precise undo would also restore those.
+
+### Game over
+
+The original ends the game when the board is full. The port also ends when the
+board is full. It does not check “no legal moves”, which the original does not
+appear to do either.
+
+### Highscores and statistics
+
+The original stores local highscores and detailed statistics in a binary
+format. The port has a simple text highscore table. The exact format and the
+statistics definitions (best move, dissolved structures, combos) are not
+reproduced.
+
+### Autosave
+
+The original automatically saves the current game on exit and resumes it.
+The port does not yet implement autosave.
+
+## Low priority
+
+### `languages.rc`
+
+The localized string table is encoded (`mode=enc`, base64-like blobs). The
+port uses the English strings from the Flash/web build, which match the shared
+messages. Decoding `languages.rc` would give the exact Windows strings for all
+three languages.
+
+### DFM resources
+
+The VCL forms (menu, mode selection, settings, highscores, custom mode) are
+DFM resources inside the executable. Extracting them would give exact control
+positions and captions. The port's layouts are reconstructions.
+
+### Custom mode ranges
+
+The custom mode dialog's ranges and defaults are in the DFM/resources. The
+port uses the `reslev6` values as a starting point.
+
+### Trial gating
+
+The trial build locks some modes and pieces. The shipped install is the full
+version, so the port does not implement trial gating. The `.fpt` templates and
+the registration checks are documented but not reproduced.
+
+### Magnet
+
+`TMagnetJoker` is dead content in 1.81. It has a class and a blitter but is
+never added to the factory. The port does not spawn it. If a later version
+uses it, the class is ready to be wired up.
+
+### Audio mixing
+
+The event mapping is recovered, but the original's BASS volume, overlapping
+sound behaviour, music loop point, and fade are not measured. The port uses a
+simple mixer.
+
+### Platform and packaging
+
+The port builds on Linux with SDL3. Windows MSVC, macOS, Wayland/X11 testing,
+CI, AppImage/Flatpak, Windows zip/installer, and macOS dmg are still to do.
+
+## Verification harness
+
+The headless self-test (`--selftest`) checks:
+
+- every mode starts and plays thousands of random moves;
+- the pathfinder returns orthogonal, empty-cell routes;
+- scores, undo counts, and timers stay non-negative;
+- special pieces have valid colours and multipliers;
+- fans are immovable.
+
+The next layer should be golden tests with fixed boards and expected scores,
+time bonuses, and cascade results. Those tests are the fastest way to catch a
+regression in the rules above.
