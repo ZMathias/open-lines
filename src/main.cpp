@@ -144,6 +144,9 @@ private:
     int selectedLevel_ = 2;
     int selectedX_ = -1;
     int selectedY_ = -1;
+    int dragSourceX_ = -1;
+    int dragSourceY_ = -1;
+    bool dragCandidate_ = false;
     bool gameOverHandled_ = false;
     bool running_ = true;
 
@@ -1248,11 +1251,38 @@ int App::run() {
                 if (e.button.button == SDL_BUTTON_LEFT) {
                     mouseDown_ = true;
                     handleClick(lx, ly);
+                    // The original also supports press-drag-release. The
+                    // click above selected the piece; remember it as a drag
+                    // candidate until the button comes up.
+                    if (screen_ == Screen::Playing && selectedX_ >= 0) {
+                        int cx = 0, cy = 0;
+                        if (cellAt(lx, ly, cx, cy) && cx == selectedX_ && cy == selectedY_) {
+                            dragCandidate_ = true;
+                            dragSourceX_ = selectedX_;
+                            dragSourceY_ = selectedY_;
+                        }
+                    }
                 } else if (e.button.button == SDL_BUTTON_RIGHT) {
                     selectedX_ = selectedY_ = -1;
+                    dragCandidate_ = false;
                 }
             } else if (e.type == SDL_EVENT_MOUSE_BUTTON_UP) {
                 if (e.button.button == SDL_BUTTON_LEFT) {
+                    float lx = 0, ly = 0;
+                    SDL_RenderCoordinatesFromWindow(renderer_, e.button.x, e.button.y, &lx, &ly);
+                    if (dragCandidate_ && screen_ == Screen::Playing &&
+                        !game_.gameOver() && !game_.moveAnim().active) {
+                        int cx = 0, cy = 0;
+                        if (cellAt(lx, ly, cx, cy) &&
+                            !(cx == dragSourceX_ && cy == dragSourceY_) &&
+                            game_.canMove(dragSourceX_, dragSourceY_, cx, cy)) {
+                            const bool ok = game_.move(dragSourceX_, dragSourceY_, cx, cy);
+                            selectedX_ = selectedY_ = -1;
+                            if (ok) handleGameEvents();
+                        }
+                    }
+                    dragCandidate_ = false;
+                    dragSourceX_ = dragSourceY_ = -1;
                     mouseDown_ = false;
                     if (activeSlider_) {
                         activeSlider_ = 0;
