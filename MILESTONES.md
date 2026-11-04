@@ -8,6 +8,8 @@ Use `git diff <old>..<new>` to see exactly what changed.
 | `m0-playable` | First playable SDL3 vertical slice: board, flood-fill movement, path preview, all modes, original art/audio loading, self-test |
 | `m1-rules` | Exact colour order, matching, two-colour pairs, row multipliers, combo streak, time bonuses, paint bucket, dynamite, fan, hourglass, spawn weights, deterministic `--rules-test` |
 | `m2-hud` | Original HUD caption sprites from the `.als` atlas, deterministic undo (RNG + timer), annotated reverse-engineering book |
+| `m3-input-ci` | Press-drag-release movement, CMake presets, Linux/Windows/macOS CI, contributing guide |
+| `m4-polish` | Bounded undo history, one clear sound per move, light-blue route cell tint |
 
 ## Reviewing a milestone
 
