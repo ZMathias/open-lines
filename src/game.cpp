@@ -529,7 +529,6 @@ bool Game::resolveMatches() {
                 board_[c.y][c.x] = Piece{};
                 addExplosion(c.x, c.y);
             }
-            events_.push_back(Event::Clear);
         }
 
         // Dynamite removes every remaining ball of the chosen colour(s).
@@ -563,6 +562,7 @@ bool Game::resolveMatches() {
 
     if (any) {
         score_ += combo_ * sumBase;
+        events_.push_back(Event::Clear);
         if (level_.timeBased) {
             timeLeft_ += rowTimeBonus(totalBalls);
             if (combo_ > 1) timeLeft_ += comboTimeBonus(combo_);
@@ -596,6 +596,10 @@ bool Game::move(int fx, int fy, int tx, int ty) {
     s.rng = rng_;
     s.timeAccum = timeAccum_;
     s.gameOver = gameOver_;
+    // The original only offers startundo undos, so there is no reason to keep
+    // an unbounded history. Drop the oldest snapshot once the ring is full.
+    const size_t maxUndo = size_t(std::max(1, level_.startUndo));
+    while (undoStack_.size() >= maxUndo) undoStack_.pop_front();
     undoStack_.push_back(std::move(s));
 
     Piece p = board_[fy][fx];

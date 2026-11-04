@@ -792,6 +792,16 @@ void App::drawMovePath(const std::vector<Cell>& path) {
     const float pulse = 0.75f + 0.25f * std::sin(animTime_ * 5.0f);
     const Uint8 baseAlpha = Uint8(205 * pulse);
 
+    // The original switches the path cells to a light-blue "highlight"
+    // frame. A faint tint underneath the route gives the same read.
+    for (size_t i = 1; i < path.size(); ++i) {
+        SDL_FRect r{float(L.boardX + path[i].x * L.cell),
+                    float(L.boardY + path[i].y * L.cell),
+                    float(L.cell), float(L.cell)};
+        SDL_SetRenderDrawColor(renderer_, 120, 205, 255, Uint8(38 * pulse));
+        SDL_RenderFillRect(renderer_, &r);
+    }
+
     for (size_t i = 0; i + 1 < path.size(); ++i) {
         const SDL_FPoint a = center(path[i]);
         const SDL_FPoint b = center(path[i + 1]);
