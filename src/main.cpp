@@ -864,11 +864,21 @@ void App::drawHud() {
             drawText("TIME", 10, 205, 10, SDL_Color{220, 230, 245, 200});
         }
     } else {
-        drawTextShadow("Score:", 20, 94, 18, SDL_Color{120, 180, 245, 255});
-        drawTextShadow("Next Balls: " + std::to_string(game_.nextNewBalls()), 462, 58, 10,
-                       SDL_Color{120, 180, 245, 255});
+        // The original draws the cropped caption sprites from the layout
+        // sheet, not text. They are authored at the 1273x890 set-3 size and
+        // scaled by the same factor as the set-1 background.
+        const float k = float(L.backgroundW) / 1273.0f;
+        auto drawCaption = [&](const char* name, int x, int y) {
+            Sprite s = assets_.sprite(name);
+            if (!s.valid) return;
+            SDL_FRect dst{float(x), float(y), s.src.w * k, s.src.h * k};
+            SDL_RenderTexture(renderer_, assets_.background(), &s.src, &dst);
+        };
+        drawCaption(game_.score() >= 2000 ? "set1_scorecaption2000" : "set1_scorecaption0",
+                    L.scoreCaptionX, L.scoreCaptionY);
+        drawCaption("set1_previewcaption0", L.previewCaptionX, L.previewCaptionY);
         if (game_.timeBased()) {
-            drawTextShadow("Time left:", 18, 198, 16, SDL_Color{120, 180, 245, 255});
+            drawCaption("set1_timecaption0", L.timeCaptionX, L.timeCaptionY);
         }
     }
 

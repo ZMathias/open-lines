@@ -87,8 +87,11 @@ extra ball. The original loop is the same formula, so this is safe.
 ### Undo
 
 The original's undo restores the board, score, combo, time, preview, and
-schedule. The port stores these, but not the RNG state or the sub-second time
-accumulator. A precise undo would also restore those.
+schedule. The port now also stores the RNG state, the sub-second time
+accumulator, and the game-over flag, so a redo of the same move produces the
+same spawns. The exact original undo semantics (whether the undo count is
+consumed on a failed undo, and whether undo is allowed after game over) are
+still unverified.
 
 ### Game over
 

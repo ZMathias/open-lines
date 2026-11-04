@@ -26,9 +26,19 @@ The large skin (`Blue Star_Set3.als`):
 | Cell | 80×80 |
 
 The layout sheet is a single image containing the panels, labels, and
-buttons. The port draws the whole sheet and covers the board area with the
-empty-cell sprite. This is visually equivalent to the original composition
-and avoids fragile per-panel cropping.
+buttons. The original does not draw it as one flat background. The `.als`
+file defines:
+
+- `set1_background.jpg` — the set-3 sheet scaled to 578×404;
+- `set1_scorecaption0` / `set1_scorecaption2000` — cropped “Score:” labels;
+- `set1_previewcaption0` / `set1_previewcaption2000` — cropped “Next Balls:”;
+- `set1_timecaption0` / `set1_timecaption2000` — cropped “Time left:”;
+- `set1_scorex/y`, `set1_timex/y`, `set1_previewx/y` — number/ball positions;
+- `set1_scorecaption0x/y`, etc. — caption positions.
+
+The port parses those crops and positions and draws the caption sprites over
+the scaled sheet, which is why the HUD now uses the original lettering rather
+than a modern font. The `2000` variants are used once the value reaches 2000.
 
 ## Bitmap font
 

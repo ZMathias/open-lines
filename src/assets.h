@@ -34,8 +34,14 @@ struct AlsLayout {
     int maxPreview = 8;
     int scoreX = 72;
     int scoreY = 139;
+    int scoreCaptionX = 25;
+    int scoreCaptionY = 90;
     int timeX = 72;
     int timeY = 224;
+    int timeCaptionX = 18;
+    int timeCaptionY = 170;
+    int previewCaptionX = 499;
+    int previewCaptionY = 14;
     int soundButtonX = 30;
     int soundButtonY = 340;
     int musicButtonX = 70;

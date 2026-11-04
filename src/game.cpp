@@ -593,6 +593,9 @@ bool Game::move(int fx, int fy, int tx, int ty) {
     s.stepsBallInc = stepsBallInc_;
     s.nextStepsBallInc = nextStepsBallInc_;
     s.preview = preview_;
+    s.rng = rng_;
+    s.timeAccum = timeAccum_;
+    s.gameOver = gameOver_;
     undoStack_.push_back(std::move(s));
 
     Piece p = board_[fy][fx];
@@ -646,10 +649,12 @@ bool Game::undo() {
     stepsBallInc_ = s.stepsBallInc;
     nextStepsBallInc_ = s.nextStepsBallInc;
     preview_ = std::move(s.preview);
+    rng_ = s.rng;
+    timeAccum_ = s.timeAccum;
+    gameOver_ = s.gameOver;
     explosions_.clear();
     spawnAnims_.clear();
     moveAnim_ = MoveAnim{};
-    gameOver_ = false;
     return true;
 }
 

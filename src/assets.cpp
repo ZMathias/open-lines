@@ -224,8 +224,14 @@ bool Assets::loadOriginal(SDL_Renderer* renderer, const std::string& dir) {
                 else if (key == "max_preview_size") layout_.maxPreview = std::stoi(value);
                 else if (key == "set1_scorex") layout_.scoreX = std::stoi(value);
                 else if (key == "set1_scorey") layout_.scoreY = std::stoi(value);
+                else if (key == "set1_scorecaption0x") layout_.scoreCaptionX = std::stoi(value);
+                else if (key == "set1_scorecaption0y") layout_.scoreCaptionY = std::stoi(value);
                 else if (key == "set1_timex") layout_.timeX = std::stoi(value);
                 else if (key == "set1_timey") layout_.timeY = std::stoi(value);
+                else if (key == "set1_timecaption0x") layout_.timeCaptionX = std::stoi(value);
+                else if (key == "set1_timecaption0y") layout_.timeCaptionY = std::stoi(value);
+                else if (key == "set1_previewcaption0x") layout_.previewCaptionX = std::stoi(value);
+                else if (key == "set1_previewcaption0y") layout_.previewCaptionY = std::stoi(value);
                 else if (key == "set1_soundbuttonx") layout_.soundButtonX = std::stoi(value);
                 else if (key == "set1_soundbuttony") layout_.soundButtonY = std::stoi(value);
                 else if (key == "set1_musicbuttonx") layout_.musicButtonX = std::stoi(value);

@@ -2,6 +2,7 @@
 #include "level.h"
 
 #include <array>
+#include <deque>
 #include <random>
 #include <string>
 #include <vector>
@@ -125,6 +126,9 @@ private:
         int stepsBallInc = 0;
         int nextStepsBallInc = 0;
         std::vector<Piece> preview;
+        std::mt19937 rng;
+        float timeAccum = 0;
+        bool gameOver = false;
     };
 
     Piece spawnPiece();
@@ -161,7 +165,9 @@ private:
     int nextStepsBallInc_ = 0;
 
     std::vector<Piece> preview_;
-    std::vector<UndoState> undoStack_;
+    // deque, not vector: UndoState is large and the undo stack must not
+    // relocate entries while a move is being recorded.
+    std::deque<UndoState> undoStack_;
     std::vector<Explosion> explosions_;
     std::vector<SpawnAnim> spawnAnims_;
     std::vector<Event> events_;
