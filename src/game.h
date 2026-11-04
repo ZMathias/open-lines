@@ -47,8 +47,9 @@ struct Cell { int x = 0; int y = 0; };
 
 struct Match {
     std::vector<Cell> cells;
-    int color = 0;
+    int color = 0;          // the unique base colour of the run
     bool diagonal = false;
+    int maxMultiplier = 1;  // highest 3x/6x/9x joker in the run
 };
 
 struct Explosion { int x = 0; int y = 0; float t = 0; };
@@ -106,6 +107,10 @@ public:
     // For tests / tooling.
     void setSeed(uint32_t seed);
     uint32_t seed() const { return seed_; }
+    void debugClearBoard();
+    void debugSet(int x, int y, const Piece& p) { board_[y][x] = p; }
+    void debugSetLevel(const LevelData& level) { level_ = level; }
+    bool debugResolve() { return resolveMatches(); }
 
 private:
     struct UndoState {
@@ -129,12 +134,16 @@ private:
     void advanceSchedule();
     void spawn(int count);
     std::vector<Match> findMatches() const;
-    void applyMatches(const std::vector<Match>& matches);
+    bool resolveMatches();
+    void applyBucket(const Cell& cell);
+    void applyFan(const Cell& cell);
+    int mostFrequentColor(const std::vector<Cell>& cells) const;
+    int randomBucketColor();
     void addExplosion(int x, int y);
     bool boardFull() const;
 
     static int baseScore(int length, bool diagonal);
-    static int rowTimeBonus(int length);
+    static int rowTimeBonus(int totalBalls);
     static int comboTimeBonus(int combo);
 
     LevelData level_;

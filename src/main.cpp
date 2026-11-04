@@ -70,6 +70,7 @@ public:
     int run();
     int screenshot(const std::string& path, int mode, uint32_t seed, int moves, const std::string& screen);
     int selfTest();
+    int rulesTest();
     void setPathDemo(bool v) { pathDemo_ = v; }
     void setMoveDemo(bool v) { moveDemo_ = v; }
 
@@ -721,17 +722,19 @@ float App::bitmapWidth(const std::string& text, float scale) {
 }
 
 std::string App::pieceName(const Piece& p) const {
+    // Original colour order: 0 black, 1 blue, 2 red, 3 white, 4 yellow,
+    // 5 green, 6 orange, 7 lblue, 8 purple.
     static const char* regular[9] = {
-        "set1_yellow", "set1_white", "set1_green", "set1_red", "set1_purple",
-        "set1_orange", "set1_lblue", "set1_black", "set1_blue"
+        "set1_black", "set1_blue", "set1_red", "set1_white", "set1_yellow",
+        "set1_green", "set1_orange", "set1_lblue", "set1_purple"
     };
     switch (p.kind) {
     case PieceKind::Regular:
         return regular[std::clamp(p.color, 0, 8)];
     case PieceKind::TwoColor:
-        if (p.color == 3 && p.color2 == 5) return "set1_twocolorredorange";
-        if (p.color == 2 && p.color2 == 0) return "set1_twocolorgreenyellow";
-        if (p.color == 8 && p.color2 == 1) return "set1_twocolorbluewhite";
+        if (p.color == 1 && p.color2 == 3) return "set1_twocolorbluewhite";
+        if (p.color == 2 && p.color2 == 6) return "set1_twocolorredorange";
+        if (p.color == 5 && p.color2 == 4) return "set1_twocolorgreenyellow";
         return "set1_twocolorredorange";
     case PieceKind::Joker: return "set1_joker";
     case PieceKind::Dynamite: return "set1_dynamite";
@@ -769,7 +772,7 @@ void App::drawPiece(const Piece& p, float x, float y, float scale) {
     SDL_RenderTexture(renderer_, assets_.ballAtlas(), &s.src, &dst);
 
     if (colorblind_ && (p.kind == PieceKind::Regular || p.kind == PieceKind::TwoColor)) {
-        static const char* letters[9] = {"Y", "W", "G", "R", "P", "O", "B", "K", "U"};
+        static const char* letters[9] = {"K", "B", "R", "W", "Y", "G", "O", "L", "P"};
         std::string letter = p.kind == PieceKind::TwoColor ? "2" : letters[std::clamp(p.color, 0, 8)];
         drawTextShadow(letter, x + cell * 0.5f, y + cell * 0.22f, 14, SDL_Color{255, 255, 255, 255}, 1);
     }
@@ -862,7 +865,7 @@ void App::drawHud() {
         }
     } else {
         drawTextShadow("Score:", 20, 94, 18, SDL_Color{120, 180, 245, 255});
-        drawTextShadow("Next Balls: " + std::to_string(game_.nextNewBalls()), 490, 52, 11,
+        drawTextShadow("Next Balls: " + std::to_string(game_.nextNewBalls()), 462, 58, 10,
                        SDL_Color{120, 180, 245, 255});
         if (game_.timeBased()) {
             drawTextShadow("Time left:", 18, 198, 16, SDL_Color{120, 180, 245, 255});
@@ -892,7 +895,8 @@ void App::drawHud() {
 
     // Preview column.
     const auto& preview = game_.preview();
-    for (int i = 0; i < int(preview.size()) && i < L.maxPreview; ++i) {
+    const int shownPreview = std::min({int(preview.size()), L.maxPreview, 7});
+    for (int i = 0; i < shownPreview; ++i) {
         const float px = float(L.previewX);
         const float py = float(L.previewY + i * (L.cell + L.previewGap));
         drawPiece(preview[i], px, py, 0.75f);
@@ -1308,6 +1312,143 @@ bool App::setupPathDemo() {
     return true;
 }
 
+int App::rulesTest() {
+    int failures = 0;
+    auto check = [&](bool cond, const char* what) {
+        if (!cond) { std::printf("rules FAIL: %s\n", what); ++failures; }
+    };
+    auto reg = [](int c) { Piece p; p.kind = PieceKind::Regular; p.color = c; return p; };
+    auto two = [](int a, int b) { Piece p; p.kind = PieceKind::TwoColor; p.color = a; p.color2 = b; return p; };
+    auto kind = [](PieceKind k) { Piece p; p.kind = k; return p; };
+    auto base = [] {
+        LevelData l;
+        l.startBalls = 0;
+        l.minimumRowSize = 5;
+        l.regularColors = 9;
+        l.timeBased = false;
+        l.startTimeLeft = 100;
+        return l;
+    };
+
+    // 5 in a row: 3 points.
+    {
+        Game g; g.start(base()); g.debugClearBoard();
+        for (int x = 0; x < 5; ++x) g.debugSet(x, 0, reg(2));
+        g.debugResolve();
+        check(g.score() == 3, "5-row = 3");
+    }
+    // 6 in a row: 5 points.
+    {
+        Game g; g.start(base()); g.debugClearBoard();
+        for (int x = 0; x < 6; ++x) g.debugSet(x, 0, reg(2));
+        g.debugResolve();
+        check(g.score() == 5, "6-row = 5");
+    }
+    // 5 on a diagonal: treated as length 6 -> 5 points.
+    {
+        Game g; g.start(base()); g.debugClearBoard();
+        for (int i = 0; i < 5; ++i) g.debugSet(i, i, reg(2));
+        g.debugResolve();
+        check(g.score() == 5, "5-diagonal = 5");
+    }
+    // 3x multiplier multiplies the row: 3 * 3 = 9.
+    {
+        Game g; g.start(base()); g.debugClearBoard();
+        for (int x = 0; x < 4; ++x) g.debugSet(x, 0, reg(2));
+        Piece m = kind(PieceKind::Multiplier); m.mult = 3;
+        g.debugSet(4, 0, m);
+        g.debugResolve();
+        check(g.score() == 9, "3x row = 9");
+    }
+    // Joker is a wildcard: 4 red + joker = 5-row.
+    {
+        Game g; g.start(base()); g.debugClearBoard();
+        for (int x = 0; x < 4; ++x) g.debugSet(x, 0, reg(2));
+        g.debugSet(4, 0, kind(PieceKind::Joker));
+        g.debugResolve();
+        check(g.score() == 3, "4 red + joker = 3");
+    }
+    // All jokers is not a valid row.
+    {
+        Game g; g.start(base()); g.debugClearBoard();
+        for (int x = 0; x < 5; ++x) g.debugSet(x, 0, kind(PieceKind::Joker));
+        g.debugResolve();
+        check(g.score() == 0, "all jokers = 0");
+    }
+    // Two-colour red/orange fits a red row.
+    {
+        Game g; g.start(base()); g.debugClearBoard();
+        for (int x = 0; x < 3; ++x) g.debugSet(x, 0, reg(2));
+        g.debugSet(3, 0, two(2, 6));
+        g.debugSet(4, 0, two(2, 6));
+        g.debugResolve();
+        check(g.score() == 3, "red + red/orange = 3");
+    }
+    // Two-colour blue/white does not fit a red row.
+    {
+        Game g; g.start(base()); g.debugClearBoard();
+        for (int x = 0; x < 3; ++x) g.debugSet(x, 0, reg(2));
+        g.debugSet(3, 0, two(1, 3));
+        g.debugSet(4, 0, two(1, 3));
+        g.debugResolve();
+        check(g.score() == 0, "red + blue/white = 0");
+    }
+    // Two rows in one move: combo 2, score (3+3)*2 = 12.
+    {
+        Game g; g.start(base()); g.debugClearBoard();
+        for (int x = 0; x < 5; ++x) { g.debugSet(x, 0, reg(2)); g.debugSet(x, 1, reg(2)); }
+        g.debugResolve();
+        check(g.score() == 12, "two rows = 12");
+    }
+    // Dynamite removes all reds on the board, blue survives, score is row-only.
+    {
+        Game g; g.start(base()); g.debugClearBoard();
+        for (int x = 1; x < 5; ++x) g.debugSet(x, 0, reg(2));
+        g.debugSet(0, 0, kind(PieceKind::Dynamite));
+        g.debugSet(6, 6, reg(1)); g.debugSet(7, 6, reg(1)); g.debugSet(8, 6, reg(1));
+        g.debugSet(8, 8, reg(2));
+        g.debugResolve();
+        check(g.score() == 3, "dynamite row = 3");
+        check(g.at(8, 8).empty(), "dynamite removes reds");
+        check(!g.at(6, 6).empty(), "dynamite keeps blues");
+    }
+    // Hourglass adds 15 seconds.
+    {
+        Game g; g.start(base()); g.debugClearBoard();
+        for (int x = 1; x < 5; ++x) g.debugSet(x, 0, reg(2));
+        g.debugSet(0, 0, kind(PieceKind::Hourglass));
+        g.debugResolve();
+        check(g.timeLeft() == 115, "hourglass = +15s");
+    }
+    // Fan blows the first ball outward to the farthest empty cell.
+    {
+        Game g; g.start(base()); g.debugClearBoard();
+        for (int x = 1; x < 5; ++x) g.debugSet(x, 0, reg(2));
+        g.debugSet(0, 0, kind(PieceKind::Fan));
+        g.debugSet(0, 2, reg(1));
+        g.debugResolve();
+        check(g.at(0, 8).kind == PieceKind::Regular && g.at(0, 8).color == 1,
+              "fan blows ball to far end");
+        check(g.at(0, 2).empty(), "fan vacates origin");
+    }
+    // Bucket repaints the 5x5 area and leaves far pieces alone.
+    {
+        Game g; g.start(base()); g.debugClearBoard();
+        for (int x = 0; x < 4; ++x) g.debugSet(x, 0, reg(2));
+        g.debugSet(4, 0, kind(PieceKind::Bucket));
+        g.debugSet(5, 2, reg(1));
+        g.debugSet(8, 8, reg(5));
+        g.debugResolve();
+        check(g.at(4, 0).empty(), "bucket is consumed");
+        check(g.at(5, 2).kind == PieceKind::Regular, "bucket repaints near ball");
+        check(g.at(8, 8).kind == PieceKind::Regular && g.at(8, 8).color == 5,
+              "bucket leaves far ball alone");
+    }
+
+    if (failures == 0) std::printf("rules-test OK\n");
+    return failures == 0 ? 0 : 1;
+}
+
 int App::selfTest() {
     int failures = 0;
     for (const LevelData& level : levels_) {
@@ -1349,7 +1490,7 @@ int App::selfTest() {
         randomMoves(game, 2500, 0x9e3779b9u + uint32_t(level.handle));
 
         bool ok = pathsOk && game.score() >= 0 && game.undoLeft() >= 0 && game.timeLeft() >= 0;
-        if (game.preview().size() != 8) ok = false;
+        if (game.preview().size() != 9) ok = false;
         for (int y = 0; y < Game::N; ++y) {
             for (int x = 0; x < Game::N; ++x) {
                 const Piece& p = game.at(x, y);
@@ -1444,6 +1585,7 @@ static void printUsage(const char* argv0) {
         "  --path-demo         With --screenshot: select a piece and show a light-blue route\n"
         "  --move-demo         With --screenshot: move along a route and capture mid-animation\n"
         "  --selftest          Run headless game-logic checks and exit\n"
+        "  --rules-test        Run deterministic scoring/special-piece tests and exit\n"
         "  --help              Show this help\n",
         argv0);
 }
@@ -1458,6 +1600,7 @@ int main(int argc, char** argv) {
     bool fullscreen = false;
     bool mute = false;
     bool selfTest = false;
+    bool rulesTest = false;
     bool pathDemo = false;
     bool moveDemo = false;
 
@@ -1475,6 +1618,7 @@ int main(int argc, char** argv) {
         else if (a == "--fullscreen") fullscreen = true;
         else if (a == "--mute") mute = true;
         else if (a == "--selftest") selfTest = true;
+        else if (a == "--rules-test") rulesTest = true;
         else if (a == "--path-demo") pathDemo = true;
         else if (a == "--move-demo") moveDemo = true;
         else if (a == "--help" || a == "-h") { printUsage(argv[0]); return 0; }
@@ -1488,6 +1632,12 @@ int main(int argc, char** argv) {
 
     if (selfTest) {
         const int rc = app.selfTest();
+        app.shutdown();
+        return rc;
+    }
+
+    if (rulesTest) {
+        const int rc = app.rulesTest();
         app.shutdown();
         return rc;
     }

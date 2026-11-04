@@ -6,7 +6,8 @@
 #include <utility>
 
 namespace {
-constexpr int kPreviewSize = 8;
+constexpr int kPreviewSize = 9;   // MAX_NEXTBALLS
+constexpr int kPreviewShown = 7;  // MAX_NEXTBALLS_SHOWN
 }
 
 Game::Game() {
@@ -20,6 +21,10 @@ Game::Game() {
 void Game::setSeed(uint32_t seed) {
     seed_ = seed;
     rng_.seed(seed_);
+}
+
+void Game::debugClearBoard() {
+    for (auto& row : board_) for (auto& p : row) p = Piece{};
 }
 
 void Game::start(const LevelData& level) {
@@ -82,12 +87,23 @@ void Game::advanceSchedule() {
 }
 
 Piece Game::spawnPiece() {
+    // Exact TFivepLevel::InitializeBallFactory weights.
+    //
+    //   regular colours : 2000 / regularColors each (total 2000)
+    //   joker           : jokerProb * 10
+    //   two-colour      : twoColorProb * 10 per variant (3 variants)
+    //   multiplicator   : (multiplicatorProb * 10) / 3 per variant
+    //   bucket/dynamite/propeller/hourglass : prob * 10
+    //
+    // The magnet class exists in the binary but is never added to the factory.
     struct Entry { Piece p; int weight; };
     std::vector<Entry> table;
 
-    for (int c = 0; c < level_.regularColors; ++c) {
+    const int colours = std::max(1, level_.regularColors);
+    const int regularWeight = 2000 / colours;
+    for (int c = 0; c < colours; ++c) {
         Piece p; p.kind = PieceKind::Regular; p.color = c;
-        table.push_back({p, 10});
+        table.push_back({p, regularWeight});
     }
 
     auto add = [&](PieceKind kind, int weight, int color = -1, int color2 = -1, int mult = 1) {
@@ -96,32 +112,24 @@ Piece Game::spawnPiece() {
         table.push_back({p, weight});
     };
 
-    add(PieceKind::Joker, level_.jokerProb);
+    add(PieceKind::Joker, level_.jokerProb * 10);
 
-    if (level_.twoColorProb > 0) {
-        static const int pairs[3][2] = {{3, 5}, {2, 0}, {8, 1}}; // red/orange, green/yellow, blue/white
-        std::uniform_int_distribution<int> d(0, 2);
-        const int pair = d(rng_);
-        Piece p; p.kind = PieceKind::TwoColor; p.color = pairs[pair][0]; p.color2 = pairs[pair][1];
-        table.push_back({p, level_.twoColorProb});
+    // Colour order in the original: 0 black, 1 blue, 2 red, 3 white,
+    // 4 yellow, 5 green, 6 orange, 7 lblue, 8 purple.
+    static const int pairs[3][2] = {{1, 3}, {2, 6}, {5, 4}}; // blue/white, red/orange, green/yellow
+    for (const auto& pair : pairs) {
+        add(PieceKind::TwoColor, level_.twoColorProb * 10, pair[0], pair[1]);
     }
 
-    add(PieceKind::Bucket, level_.bucketProb);
-    add(PieceKind::Dynamite, level_.dynamiteProb);
+    const int multWeight = (level_.multiplicatorProb * 10) / 3;
+    add(PieceKind::Multiplier, multWeight, -1, -1, 3);
+    add(PieceKind::Multiplier, multWeight, -1, -1, 6);
+    add(PieceKind::Multiplier, multWeight, -1, -1, 9);
 
-    if (level_.multiplicatorProb > 0) {
-        std::uniform_int_distribution<int> d(1, 6);
-        const int roll = d(rng_);
-        const int mult = roll <= 3 ? 3 : (roll <= 5 ? 6 : 9);
-        Piece p; p.kind = PieceKind::Multiplier; p.mult = mult;
-        table.push_back({p, level_.multiplicatorProb});
-    }
-
-    add(PieceKind::Fan, level_.propellerProb);
-
-    if (level_.timeBased && level_.hourglassProb > 0) {
-        add(PieceKind::Hourglass, level_.hourglassProb);
-    }
+    add(PieceKind::Bucket, level_.bucketProb * 10);
+    add(PieceKind::Dynamite, level_.dynamiteProb * 10);
+    add(PieceKind::Fan, level_.propellerProb * 10);
+    add(PieceKind::Hourglass, level_.hourglassProb * 10);
 
     int total = 0;
     for (const auto& e : table) total += e.weight;
@@ -144,34 +152,65 @@ void Game::fillPreview() {
 }
 
 void Game::placeStartBalls() {
+    // The original creates the starting pieces through the same preview
+    // buffer: setStartNextBalls() fills NUMBER_OF_BALLS_ON_START pieces,
+    // then setBallsOnBoard(true) drops those exact pieces onto the board.
+    std::uniform_int_distribution<int> d(0, N - 1);
     int placed = 0;
-    int guard = 0;
-    while (placed < level_.startBalls && guard < 5000) {
-        ++guard;
-        std::uniform_int_distribution<int> dx(0, N - 1), dy(0, N - 1);
-        const int x = dx(rng_), y = dy(rng_);
-        if (!board_[y][x].empty()) continue;
-        board_[y][x] = spawnPiece();
+    while (placed < level_.startBalls) {
+        int x = 0, y = 0, randomIndex = 0;
+        do {
+            if (randomIndex > 2) {
+                bool found = false;
+                for (int sx = x; sx < N && !found; ++sx) {
+                    for (int sy = y; sy < N; ++sy) {
+                        if (board_[sy][sx].empty()) { x = sx; y = sy; found = true; break; }
+                    }
+                }
+                if (found) break;
+                randomIndex = 0;
+            }
+            x = d(rng_);
+            y = d(rng_);
+            ++randomIndex;
+        } while (!board_[y][x].empty());
+
+        if (preview_.empty()) fillPreview();
+        board_[y][x] = preview_.front();
+        preview_.erase(preview_.begin());
+        fillPreview();
         spawnAnims_.push_back({x, y, 0});
         ++placed;
     }
 }
 
 void Game::spawn(int count) {
+    std::uniform_int_distribution<int> d(0, N - 1);
     for (int i = 0; i < count; ++i) {
-        std::vector<Cell> empty;
-        for (int y = 0; y < N; ++y)
-            for (int x = 0; x < N; ++x)
-                if (board_[y][x].empty()) empty.push_back({x, y});
-        if (empty.empty()) break;
+        if (boardFull()) break;
+        int x = 0, y = 0, randomIndex = 0, guard = 0;
+        do {
+            if (randomIndex > 2) {
+                bool found = false;
+                for (int sx = x; sx < N && !found; ++sx) {
+                    for (int sy = y; sy < N; ++sy) {
+                        if (board_[sy][sx].empty()) { x = sx; y = sy; found = true; break; }
+                    }
+                }
+                if (found) break;
+                randomIndex = 0;
+            }
+            x = d(rng_);
+            y = d(rng_);
+            ++randomIndex;
+        } while (!board_[y][x].empty() && ++guard < 512);
+        if (!board_[y][x].empty()) break;
 
-        std::uniform_int_distribution<int> d(0, int(empty.size()) - 1);
-        const Cell c = empty[d(rng_)];
         if (preview_.empty()) fillPreview();
-        board_[c.y][c.x] = preview_.front();
+        board_[y][x] = preview_.front();
         preview_.erase(preview_.begin());
         fillPreview();
-        spawnAnims_.push_back({c.x, c.y, 0});
+        spawnAnims_.push_back({x, y, 0});
     }
 }
 
@@ -267,63 +306,82 @@ bool Game::canMove(int fx, int fy, int tx, int ty) const {
 }
 
 std::vector<Match> Game::findMatches() const {
+    // The original walks each of the four axes and builds maximal runs of
+    // mutually compatible balls. A run is compatible while there is at least
+    // one base colour that every ball in the run can take:
+    //   - a regular ball forces that colour,
+    //   - a two-colour ball restricts the run to its two colours,
+    //   - every special (joker, dynamite, bucket, multiplier, propeller,
+    //     hourglass) is a wildcard and does not restrict the run.
+    // A run is only valid if it also contains at least one regular ball,
+    // because the original stores the row colour only from base-colour balls.
     std::vector<Match> matches;
-    std::set<std::string> seen;
 
     static const int dirs[4][2] = {{1, 0}, {0, 1}, {1, 1}, {1, -1}};
 
     for (const auto& dir : dirs) {
         const int dx = dir[0], dy = dir[1];
-        for (int y = 0; y < N; ++y) {
-            for (int x = 0; x < N; ++x) {
-                const int px = x - dx, py = y - dy;
+        for (int sy = 0; sy < N; ++sy) {
+            for (int sx = 0; sx < N; ++sx) {
+                const int px = sx - dx, py = sy - dy;
                 if (px >= 0 && px < N && py >= 0 && py < N) continue; // not a line start
 
-                std::vector<Cell> line;
-                int cx = x, cy = y;
+                std::vector<Cell> run;
+                bool candidates[9] = {true, true, true, true, true, true, true, true, true};
+                int baseColor = -1;
+                bool hasBase = false;
+
+                auto closeRun = [&]() {
+                    if (int(run.size()) >= level_.minimumRowSize && hasBase) {
+                        Match m;
+                        m.cells = run;
+                        m.color = baseColor;
+                        m.diagonal = (dx != 0 && dy != 0);
+                        for (const Cell& c : run) {
+                            const Piece& p = board_[c.y][c.x];
+                            if (p.kind == PieceKind::Multiplier)
+                                m.maxMultiplier = std::max(m.maxMultiplier, p.mult);
+                        }
+                        matches.push_back(std::move(m));
+                    }
+                    run.clear();
+                    for (bool& b : candidates) b = true;
+                    baseColor = -1;
+                    hasBase = false;
+                };
+
+                auto addBall = [&](const Cell& c, const Piece& p) {
+                    bool next[9];
+                    for (int i = 0; i < 9; ++i) next[i] = candidates[i];
+                    if (p.kind == PieceKind::Regular) {
+                        for (int i = 0; i < 9; ++i) next[i] = next[i] && (i == p.color);
+                        if (!hasBase) { hasBase = true; baseColor = p.color; }
+                    } else if (p.kind == PieceKind::TwoColor) {
+                        for (int i = 0; i < 9; ++i)
+                            next[i] = next[i] && (i == p.color || i == p.color2);
+                    }
+                    bool any = false;
+                    for (bool b : next) any = any || b;
+                    if (!any) return false;
+                    for (int i = 0; i < 9; ++i) candidates[i] = next[i];
+                    run.push_back(c);
+                    return true;
+                };
+
+                int cx = sx, cy = sy;
                 while (cx >= 0 && cx < N && cy >= 0 && cy < N) {
-                    line.push_back({cx, cy});
+                    const Cell c{cx, cy};
+                    const Piece& p = board_[cy][cx];
+                    if (p.empty()) {
+                        closeRun();
+                    } else if (!addBall(c, p)) {
+                        closeRun();
+                        addBall(c, p);
+                    }
                     cx += dx;
                     cy += dy;
                 }
-                if (int(line.size()) < level_.minimumRowSize) continue;
-
-                for (int color = 0; color < level_.regularColors; ++color) {
-                    std::vector<Cell> run;
-                    bool hasReal = false;
-
-                    auto closeRun = [&]() {
-                        if (int(run.size()) >= level_.minimumRowSize && hasReal) {
-                            std::vector<int> ids;
-                            ids.reserve(run.size());
-                            for (const Cell& c : run) ids.push_back(c.y * N + c.x);
-                            std::sort(ids.begin(), ids.end());
-                            std::string key;
-                            key.reserve(ids.size());
-                            for (int id : ids) key.push_back(char(id));
-                            if (seen.insert(key).second) {
-                                Match m;
-                                m.cells = run;
-                                m.color = color;
-                                m.diagonal = (dx != 0 && dy != 0);
-                                matches.push_back(std::move(m));
-                            }
-                        }
-                        run.clear();
-                        hasReal = false;
-                    };
-
-                    for (const Cell& c : line) {
-                        const Piece& p = board_[c.y][c.x];
-                        if (!p.empty() && p.matches(color)) {
-                            run.push_back(c);
-                            if (p.hasRealColor(color)) hasReal = true;
-                        } else {
-                            closeRun();
-                        }
-                    }
-                    closeRun();
-                }
+                closeRun();
             }
         }
     }
@@ -339,127 +397,181 @@ int Game::baseScore(int length, bool diagonal) {
     return table[16] + (idx - 16) * 13;
 }
 
-int Game::rowTimeBonus(int length) {
-    switch (length) {
-    case 6: return 4;
-    case 7: return 9;
-    case 8: return 15;
-    case 9: return 22;
-    case 10: return 30;
-    default: return 0;
-    }
+int Game::rowTimeBonus(int totalBalls) {
+    // TFivepStatistics::UpdateScore uses a fixed 10-entry table indexed by
+    // the total number of balls dissolved in the move (capped at 9).
+    static const int table[10] = {0, 0, 0, 0, 0, 0, 4, 9, 15, 25};
+    return table[std::clamp(totalBalls, 0, 9)];
 }
 
 int Game::comboTimeBonus(int combo) {
+    // Second table, indexed by the combo counter (capped at 7).
+    static const int table[8] = {0, 0, 4, 9, 15, 25, 35, 50};
     if (combo <= 1) return 0;
-    if (combo == 2) return 4;
-    if (combo == 3) return 9;
-    if (combo == 4) return 16;
-    if (combo == 5) return 25;
-    if (combo == 6) return 36;
-    return 49;
+    return table[std::clamp(combo, 0, 7)];
 }
 
 void Game::addExplosion(int x, int y) {
     explosions_.push_back({x, y, 0});
 }
 
-void Game::applyMatches(const std::vector<Match>& matches) {
-    std::vector<Cell> buckets;
-    std::vector<Cell> fans;
-    std::vector<int> dynamiteColors;
-    bool hadExplosion = false;
+int Game::mostFrequentColor(const std::vector<Cell>& cells) const {
+    // TDissolvedStructure::GetMostFrequentColor counts both colours of every
+    // coloured ball in the structure and returns the first maximum.
+    int counts[9] = {};
+    for (const Cell& c : cells) {
+        const Piece& p = board_[c.y][c.x];
+        if (p.kind == PieceKind::Regular) {
+            ++counts[std::clamp(p.color, 0, 8)];
+        } else if (p.kind == PieceKind::TwoColor) {
+            ++counts[std::clamp(p.color, 0, 8)];
+            ++counts[std::clamp(p.color2, 0, 8)];
+        }
+    }
+    int best = 0;
+    for (int i = 1; i < 9; ++i) if (counts[i] > counts[best]) best = i;
+    return best;
+}
 
-    for (const Match& m : matches) {
-        combo_ += 1;
-        int maxMult = 1;
-        for (const Cell& c : m.cells) {
-            const Piece& p = board_[c.y][c.x];
-            if (p.kind == PieceKind::Multiplier) maxMult = std::max(maxMult, p.mult);
+int Game::randomBucketColor() {
+    // TFivepLevel::RandomBallColor: random() % (regularColors - 1).
+    const int n = std::max(1, level_.regularColors);
+    if (n <= 1) return 0;
+    std::uniform_int_distribution<int> d(0, n - 2);
+    return d(rng_);
+}
+
+void Game::applyBucket(const Cell& b) {
+    // TPaintBucketJoker::SetState with an initial recursion depth of 1
+    // repaints the whole 5x5 square around the bucket. Only coloured balls
+    // are affected; jokers and other specials keep their identity.
+    const int newColor = randomBucketColor();
+    for (int dy = -2; dy <= 2; ++dy) {
+        for (int dx = -2; dx <= 2; ++dx) {
+            if (dx == 0 && dy == 0) continue;
+            const int x = b.x + dx, y = b.y + dy;
+            if (x < 0 || y < 0 || x >= N || y >= N) continue;
+            Piece& p = board_[y][x];
+            if (p.kind == PieceKind::Regular) {
+                p.color = newColor;
+                p.color2 = -1;
+            } else if (p.kind == PieceKind::TwoColor) {
+                p.color = newColor; // second colour is unchanged in the original
+            }
+        }
+    }
+}
+
+void Game::applyFan(const Cell& f) {
+    // TPropellerJoker::Dissolve scans N,S,NE,SW,E,W,SE,NW. For the first
+    // direction where the first ball has empty space beyond it, the ball is
+    // blown to the farthest empty cell in that direction.
+    static const int dx[8] = {0, 0, 1, -1, 1, -1, 1, -1};
+    static const int dy[8] = {-1, 1, -1, 1, 0, 0, 1, -1};
+    for (int d = 0; d < 8; ++d) {
+        int x = f.x + dx[d], y = f.y + dy[d];
+        while (x >= 0 && y >= 0 && x < N && y < N && board_[y][x].empty()) {
+            x += dx[d]; y += dy[d];
+        }
+        if (x < 0 || y < 0 || x >= N || y >= N) continue;
+
+        const int ballX = x, ballY = y;
+        x += dx[d]; y += dy[d];
+        int lastX = -1, lastY = -1;
+        while (x >= 0 && y >= 0 && x < N && y < N && board_[y][x].empty()) {
+            lastX = x; lastY = y;
+            x += dx[d]; y += dy[d];
+        }
+        if (lastX < 0) continue; // no room to blow it away
+
+        board_[lastY][lastX] = board_[ballY][ballX];
+        board_[ballY][ballX] = Piece{};
+        spawnAnims_.push_back({lastX, lastY, 0});
+        return; // the original returns after the first successful blow
+    }
+}
+
+bool Game::resolveMatches() {
+    int totalBalls = 0;
+    int sumBase = 0;
+    bool any = false;
+
+    std::vector<Match> matches = findMatches();
+    while (!matches.empty()) {
+        any = true;
+        std::vector<Cell> bucketCells;
+        std::vector<Cell> fanCells;
+        std::vector<int> dynamiteColors;
+
+        // Inspect every structure before removing anything, so overlapping
+        // matches still see their original balls.
+        for (const Match& m : matches) {
+            combo_ += 1;
+            totalBalls += int(m.cells.size());
+            sumBase += baseScore(int(m.cells.size()), m.diagonal) * m.maxMultiplier;
+
+            bool hasDynamite = false;
+            for (const Cell& c : m.cells) {
+                const Piece& p = board_[c.y][c.x];
+                if (p.kind == PieceKind::Bucket) bucketCells.push_back(c);
+                else if (p.kind == PieceKind::Fan) fanCells.push_back(c);
+                else if (p.kind == PieceKind::Dynamite) hasDynamite = true;
+                else if (p.kind == PieceKind::Hourglass) {
+                    timeLeft_ += 15;
+                    events_.push_back(Event::Hourglass);
+                }
+            }
+            if (hasDynamite) dynamiteColors.push_back(mostFrequentColor(m.cells));
         }
 
-        const int base = baseScore(int(m.cells.size()), m.diagonal);
-        score_ += base * combo_ * maxMult;
+        for (const Match& m : matches) {
+            for (const Cell& c : m.cells) {
+                board_[c.y][c.x] = Piece{};
+                addExplosion(c.x, c.y);
+            }
+            events_.push_back(Event::Clear);
+        }
+
+        // Dynamite removes every remaining ball of the chosen colour(s).
+        for (int color : dynamiteColors) {
+            bool exploded = false;
+            for (int y = 0; y < N; ++y) {
+                for (int x = 0; x < N; ++x) {
+                    const Piece& p = board_[y][x];
+                    if (p.empty()) continue;
+                    if ((p.kind == PieceKind::Regular && p.color == color) ||
+                        (p.kind == PieceKind::TwoColor &&
+                         (p.color == color || p.color2 == color))) {
+                        board_[y][x] = Piece{};
+                        addExplosion(x, y);
+                        exploded = true;
+                    }
+                }
+            }
+            if (exploded) events_.push_back(Event::Explosion);
+        }
+
+        for (const Cell& b : bucketCells) applyBucket(b);
+        if (!bucketCells.empty()) events_.push_back(Event::Bucket);
+
+        for (const Cell& f : fanCells) applyFan(f);
+        if (!fanCells.empty()) events_.push_back(Event::Fan);
+
+        // A bucket repaint or fan push can complete new rows in the same move.
+        matches = findMatches();
+    }
+
+    if (any) {
+        score_ += combo_ * sumBase;
         if (level_.timeBased) {
-            timeLeft_ += rowTimeBonus(int(m.cells.size()));
-            timeLeft_ += comboTimeBonus(combo_);
+            timeLeft_ += rowTimeBonus(totalBalls);
+            if (combo_ > 1) timeLeft_ += comboTimeBonus(combo_);
         }
-
-        bool hasDynamite = false;
-        for (const Cell& c : m.cells) {
-            const Piece& p = board_[c.y][c.x];
-            if (p.kind == PieceKind::Bucket) buckets.push_back(c);
-            if (p.kind == PieceKind::Fan) fans.push_back(c);
-            if (p.kind == PieceKind::Dynamite) hasDynamite = true;
-            if (p.kind == PieceKind::Hourglass) {
-                timeLeft_ += 15;
-                events_.push_back(Event::Hourglass);
-            }
-        }
-        if (hasDynamite) dynamiteColors.push_back(m.color);
-
-        for (const Cell& c : m.cells) {
-            board_[c.y][c.x] = Piece{};
-            addExplosion(c.x, c.y);
-            hadExplosion = true;
-        }
-        events_.push_back(Event::Clear);
         if (combo_ > 1) events_.push_back(Event::Combo);
+    } else {
+        combo_ = 0;
     }
-
-    // Dynamite clears all remaining pieces of the row's color.
-    for (int color : dynamiteColors) {
-        for (int y = 0; y < N; ++y) {
-            for (int x = 0; x < N; ++x) {
-                Piece& p = board_[y][x];
-                if (!p.empty() && p.hasRealColor(color)) {
-                    p = Piece{};
-                    addExplosion(x, y);
-                    hadExplosion = true;
-                }
-            }
-        }
-    }
-
-    // Paint buckets recolor adjacent pieces.
-    if (!buckets.empty()) {
-        std::uniform_int_distribution<int> colorDist(0, std::max(0, level_.regularColors - 1));
-        for (const Cell& b : buckets) {
-            const int newColor = colorDist(rng_);
-            for (int dy = -1; dy <= 1; ++dy) {
-                for (int dx = -1; dx <= 1; ++dx) {
-                    if (dx == 0 && dy == 0) continue;
-                    const int x = b.x + dx, y = b.y + dy;
-                    if (x < 0 || y < 0 || x >= N || y >= N) continue;
-                    if (board_[y][x].empty()) continue;
-                    Piece p; p.kind = PieceKind::Regular; p.color = newColor;
-                    board_[y][x] = p;
-                    spawnAnims_.push_back({x, y, 0});
-                }
-            }
-        }
-        events_.push_back(Event::Bucket);
-    }
-
-    // Fans blow away adjacent pieces.
-    if (!fans.empty()) {
-        for (const Cell& f : fans) {
-            for (int dy = -1; dy <= 1; ++dy) {
-                for (int dx = -1; dx <= 1; ++dx) {
-                    if (dx == 0 && dy == 0) continue;
-                    const int x = f.x + dx, y = f.y + dy;
-                    if (x < 0 || y < 0 || x >= N || y >= N) continue;
-                    if (board_[y][x].empty()) continue;
-                    board_[y][x] = Piece{};
-                    addExplosion(x, y);
-                    hadExplosion = true;
-                }
-            }
-        }
-        events_.push_back(Event::Fan);
-    }
-
-    if (hadExplosion) events_.push_back(Event::Explosion);
+    return any;
 }
 
 bool Game::move(int fx, int fy, int tx, int ty) {
@@ -499,13 +611,17 @@ bool Game::move(int fx, int fy, int tx, int ty) {
     moves_ += 1;
     events_.push_back(Event::Move);
 
-    const std::vector<Match> matches = findMatches();
-    if (!matches.empty()) {
-        applyMatches(matches);
+    if (resolveMatches()) {
+        // The original re-fills the board if a clear (or a dynamite chain)
+        // emptied it completely.
+        bool empty = true;
+        for (int y = 0; y < N && empty; ++y)
+            for (int x = 0; x < N; ++x)
+                if (!board_[y][x].empty()) { empty = false; break; }
+        if (empty) spawn(nextNewBalls_);
         return true;
     }
 
-    combo_ = 0;
     advanceSchedule();
     spawn(nextNewBalls_);
     if (boardFull()) {
