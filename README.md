@@ -71,13 +71,22 @@ The port can read the original game data directly from an extracted
 Arcade Lines installation. It looks for:
 
 ```text
-resources/Blue Star_Set1.als
-resources/bluestar_set1_balls.tga
+resources/Blue Star_Set3.als      # preferred: 1273x890, 80px cells
+resources/Blue Star_Set2.als      # fallback:   913x638, 57px cells
+resources/Blue Star_Set1.als      # fallback:   578x404, 36px cells
+resources/bluestar_set{1,2,3}_balls.tga
+resources/bluestar_set{1,2,3}_alphas.tga
 resources/bluestar_set3_background.tga
+resources/bluestar_fonts.tga
+resources/bluestar_set3_A_fonts.tga
 sound/*.ogg
 sound/Cosmic.XM
 fpl/*.fpl
 ```
+
+Set 3 is used whenever it fits the display and all of its required files are
+present. The loader then tries set 2 and set 1, so a 1024x768 desktop or a
+partial asset install still runs with a coherent smaller skin.
 
 Use one of these options:
 
@@ -96,6 +105,16 @@ The `.fpl` mode files are decrypted at runtime with the Blowfish-compatible
 reader in `src/blowfish.cpp`. A pre-decrypted `fpl_dec/` folder is used if
 present. If no original data is found, the game runs with placeholder art and
 the built-in mode parameter table.
+
+## Rendering
+
+Gameplay is drawn into an offscreen render target at the selected skin's
+native resolution (1273x890 for set 3), then presented with integer scaling
+and nearest-neighbour filtering. Pieces and preview balls are drawn at the
+full 80px cell size, and the HUD captions, numbers, buttons, and title use
+the coordinates and crops from the `.als` file. The set 1 and set 2
+backgrounds are the set 3 sheet scaled once at load time, not resampled every
+frame. Menus remain on the 578x404 layout until the original menu is ported.
 
 ## Movement
 

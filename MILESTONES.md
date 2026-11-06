@@ -10,6 +10,7 @@ Use `git diff <old>..<new>` to see exactly what changed.
 | `m2-hud` | Original HUD caption sprites from the `.als` atlas, deterministic undo (RNG + timer), annotated reverse-engineering book |
 | `m3-input-ci` | Press-drag-release movement, CMake presets, Linux/Windows/macOS CI, contributing guide |
 | `m4-polish` | Bounded undo history, one clear sound per move, light-blue route cell tint |
+| `m5-render` | Native set3 rendering foundation: `.als` skin parsing/selection, set1/set2 fallback, atlas alpha masks, native-size target with integer nearest-neighbour presentation, exact HUD coordinates |
 
 ## Reviewing a milestone
 
@@ -24,10 +25,11 @@ git show m2-hud
 
 | Planned tag | Focus |
 | --- | --- |
-| `m3-audio` | Verify the event→sound map, music loop/volume, and BASS-equivalent overlap |
-| `m4-platform` | CI matrix, CMake presets, Windows/macOS packaging, Wayland/X11 smoke tests |
-| `m5-modern` | Controller support, accessibility, localization, high-DPI polish |
-| `m6-release` | AppImage/Flatpak, Windows zip/installer, macOS dmg, release notes |
+| `m6-hud` | Section 2: exact `.als` HUD, undo caption/count, explosions and fan animation |
+| `m7-menu` | Section 3: original `TMainForm` menu and difficulty submenu |
+| `m8-rng` | Section 4: xoshiro256**/PCG64 RNG, bounded draws, RNG in undo snapshots |
+| `m9-quality` | Section 5: real-time audio callback, cached sprites, fixed timestep, tests |
+| `m10-release` | Section 6: screenshot set, full verification, packaging and release notes |
 
 ## What a milestone should contain
 

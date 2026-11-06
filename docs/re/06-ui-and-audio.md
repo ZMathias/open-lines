@@ -2,9 +2,13 @@
 
 ## Logical layout
 
-The original draws a fixed 578×404 canvas for the small skin and a 1273×890
-canvas for the large skin. The port uses the same logical coordinates and
-scales to the window, so the HUD keeps the original proportions.
+The original draws a fixed 578×404 canvas for the small skin, 913×638 for the
+middle skin, and 1273×890 for the large skin. The port parses all three
+`Blue Star_SetN.als` files, picks the largest set that fits the display and
+has all of its assets, and renders gameplay into an offscreen native-size
+target. That target is then presented with integer scaling and
+nearest-neighbour filtering, so set 3 is pixel-exact at 1273×890 and the
+smaller skins never resample their balls or HUD every frame.
 
 The small skin (`Blue Star_Set1.als`):
 
@@ -25,27 +29,32 @@ The large skin (`Blue Star_Set3.als`):
 | Board origin | `(333, 116)` |
 | Cell | 80×80 |
 
-The layout sheet is a single image containing the panels, labels, and
-buttons. The original does not draw it as one flat background. The `.als`
-file defines:
+The layout sheet is a single set-3 image containing the panels, labels,
+buttons, and the pieces of the smaller layouts. The original does not draw it
+as one flat background. The `.als` file defines:
 
-- `set1_background.jpg` — the set-3 sheet scaled to 578×404;
-- `set1_scorecaption0` / `set1_scorecaption2000` — cropped “Score:” labels;
-- `set1_previewcaption0` / `set1_previewcaption2000` — cropped “Next Balls:”;
-- `set1_timecaption0` / `set1_timecaption2000` — cropped “Time left:”;
-- `set1_scorex/y`, `set1_timex/y`, `set1_previewx/y` — number/ball positions;
-- `set1_scorecaption0x/y`, etc. — caption positions.
+- `set1_background.jpg` / `set2_background.jpg` — the set-3 sheet scaled
+  once by 454/1000 or 717/1000;
+- `setN_scorecaption0` / `setN_scorecaption2000` — cropped “Score:” labels;
+- `setN_previewcaption0` / `setN_previewcaption2000` — cropped “Next Balls:”;
+- `setN_timecaption0` / `setN_timecaption2000` — cropped “Time left:”;
+- `setN_scorex/y`, `setN_timex/y`, `setN_previewx/y` — number/ball positions;
+- `setN_scorecaption0x/y`, etc. — caption positions.
 
-The port parses those crops and positions and draws the caption sprites over
-the scaled sheet, which is why the HUD now uses the original lettering rather
-than a modern font. The `2000` variants are used once the value reaches 2000.
+The port parses those crops and positions, draws set 3 at 1:1, and scales the
+set-1/set-2 crops by the same factor as their background. This is why the HUD
+uses the original lettering rather than a modern font. The `2000` variants
+belong to the separate 2000 edition, not to a score threshold, so version
+1.81 uses the `0` variants.
 
 ## Bitmap font
 
 The original HUD uses the bitmap font in the `.als` set
 (`bluestar_fonts.tga` / `set3_A_fonts.tga`). The port parses the font glyph
-rectangles and draws score, time, and counters with `drawBitmapText`. Modern
-menus use Noto Sans (OFL) for readability and localization.
+rectangles and draws score, time, and counters with `drawBitmapText`. The
+glyph rectangles are skin-specific: 50px high for set 3, 35px for set 2, and
+20px for set 1. Modern menus use Noto Sans (OFL) for readability and
+localization.
 
 ## Screens
 
@@ -132,5 +141,6 @@ Linux).
   reads the `.als` rectangles, so it follows the skin.
 - The “Next Balls: N” label sits slightly close to the preview column in the
   small skin. This is a layout polish item, not a logic bug.
-- The original's title sprite alpha and the exact button hover states are not
-  fully reproduced.
+- The main menu and settings screens still use the port's 578×404 panel; the
+  original VCL menu is replaced in step 3 of the plan.
+- The original's exact button hover states are not fully reproduced.

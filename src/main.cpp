@@ -61,6 +61,29 @@ std::string exeBase() {
     return b ? std::string(b) : std::string();
 }
 
+struct ViewTransform {
+    float scale = 1.0f;
+    float ox = 0.0f;
+    float oy = 0.0f;
+};
+
+// Integer nearest-neighbour scaling whenever the output is at least as large
+// as the native frame; a proportional fit is only used for undersized windows
+// so the game is letterboxed instead of cropped.
+ViewTransform computeViewTransform(int outW, int outH, int w, int h) {
+    ViewTransform t;
+    if (outW <= 0 || outH <= 0 || w <= 0 || h <= 0) return t;
+    if (outW >= w && outH >= h) {
+        t.scale = float(std::max(1, std::min(outW / w, outH / h)));
+    } else {
+        t.scale = std::min(float(outW) / float(w), float(outH) / float(h));
+        if (t.scale <= 0.0f) t.scale = 1.0f;
+    }
+    t.ox = (float(outW) - float(w) * t.scale) * 0.5f;
+    t.oy = (float(outH) - float(h) * t.scale) * 0.5f;
+    return t;
+}
+
 } // namespace
 
 class App {
@@ -85,6 +108,12 @@ private:
     void handleGameEvents();
     void update(float dt);
     void render();
+    void renderFrame(int w, int h);
+    void presentFrame(int w, int h);
+    void ensureFrame(int w, int h);
+    int logicalWidth() const;
+    int logicalHeight() const;
+    void toLogical(float wx, float wy, float& lx, float& ly) const;
     void buildUI();
     void drawBackground();
     void drawPanel(float x, float y, float w, float h);
@@ -127,6 +156,11 @@ private:
 
     SDL_Window* window_ = nullptr;
     SDL_Renderer* renderer_ = nullptr;
+    SDL_Texture* frame_ = nullptr;
+    int frameW_ = 0;
+    int frameH_ = 0;
+    int viewW_ = LW;
+    int viewH_ = LH;
     Assets assets_;
     Audio audio_;
     std::vector<LevelData> levels_;
@@ -184,7 +218,9 @@ bool App::init(const std::string& cliData, bool fullscreen, bool mute) {
         return false;
     }
 
-    window_ = SDL_CreateWindow("Arcade Lines — Open Source Port", 1156, 808,
+    // Start large enough for the set3 skin. The window is resized to the
+    // selected skin after the assets have been inspected.
+    window_ = SDL_CreateWindow("Arcade Lines — Open Source Port", 1273, 890,
                                SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
     if (!window_) {
         std::fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError());
@@ -197,16 +233,42 @@ bool App::init(const std::string& cliData, bool fullscreen, bool mute) {
     }
     SDL_SetRenderVSync(renderer_, 1);
     SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
-    SDL_SetRenderLogicalPresentation(renderer_, LW, LH, SDL_LOGICAL_PRESENTATION_LETTERBOX);
 
     dataDir_ = findDataDir(cliData);
     levels_ = loadLevels(dataDir_);
 
+    // Work out the usable display area first so the skin loader can pick set3,
+    // set2, or set1 before any native-size textures are built.
+    int maxSkinW = 0;
+    int maxSkinH = 0;
+    SDL_Rect displayBounds{0, 0, 0, 0};
+    if (SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &displayBounds) &&
+        displayBounds.w > 0 && displayBounds.h > 0) {
+        maxSkinW = std::max(320, displayBounds.w - 64);
+        maxSkinH = std::max(240, displayBounds.h - 64);
+    }
+
     std::string assetError;
-    assets_.load(renderer_, dataDir_, &assetError);
+    assets_.load(renderer_, dataDir_, &assetError, maxSkinW, maxSkinH);
     statusMessage_ = assetError;
     if (dataDir_.empty()) {
         statusMessage_ = "Original Arcade Lines data not found. Using placeholder art and built-in mode parameters.";
+    }
+
+    // Use the largest integer scale of the native skin that fits the display.
+    // This keeps every pixel square and avoids the blurry letterbox path.
+    {
+        const int skinW = assets_.layout().backgroundW;
+        const int skinH = assets_.layout().backgroundH;
+        const int usableW = maxSkinW > 0 ? maxSkinW : skinW;
+        const int usableH = maxSkinH > 0 ? maxSkinH : skinH;
+        int scale = std::max(1, std::min(usableW / skinW, usableH / skinH));
+        scale = std::min(scale, 2);
+        const int winW = skinW * scale;
+        const int winH = skinH * scale;
+        SDL_SetWindowSize(window_, winW, winH);
+        SDL_SetWindowPosition(window_, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+        SDL_SetWindowMinimumSize(window_, std::max(skinW, LW), std::max(skinH, LH));
     }
 
     audio_.init(assets_);
@@ -250,6 +312,8 @@ void App::shutdown() {
     textCache_.clear();
     for (auto& [k, font] : fonts_) TTF_CloseFont(font);
     fonts_.clear();
+    if (frame_) SDL_DestroyTexture(frame_);
+    frame_ = nullptr;
     if (renderer_) SDL_DestroyRenderer(renderer_);
     if (window_) SDL_DestroyWindow(window_);
     TTF_Quit();
@@ -268,7 +332,12 @@ bool App::loadFonts() {
 
 std::string App::findDataDir(const std::string& cliData) const {
     auto valid = [](const std::string& p) {
-        return !p.empty() && fileExists(p + "/resources/Blue Star_Set1.als");
+        if (p.empty()) return false;
+        for (int set = 1; set <= 3; ++set) {
+            if (fileExists(p + "/resources/Blue Star_Set" + std::to_string(set) + ".als"))
+                return true;
+        }
+        return false;
     };
     if (valid(cliData)) return cliData;
 
@@ -464,23 +533,34 @@ void App::buildUI() {
         break;
     }
     case Screen::Playing: {
-        addButton(10, 264, 132, 26, "Undo", 300, 14);
-        addButton(10, 296, 132, 26, "Pause", 301, 14);
-        addButton(10, 328, 132, 26, "Menu", 302, 14);
-        addButton(10, 360, 62, 26, sfxOn_ ? "SFX On" : "SFX Off", 303, 12);
-        addButton(78, 360, 64, 26, musicOn_ ? "Music On" : "Music Off", 304, 12);
+        // With the original skin the layout sheet supplies the HUD captions
+        // and sound/music buttons. Do not paint modern buttons on top of it;
+        // keyboard shortcuts remain available.
+        if (!assets_.hasOriginalArt()) {
+            addButton(10, 264, 132, 26, "Undo", 300, 14);
+            addButton(10, 296, 132, 26, "Pause", 301, 14);
+            addButton(10, 328, 132, 26, "Menu", 302, 14);
+            addButton(10, 360, 62, 26, sfxOn_ ? "SFX On" : "SFX Off", 303, 12);
+            addButton(78, 360, 64, 26, musicOn_ ? "Music On" : "Music Off", 304, 12);
+        }
         break;
     }
     case Screen::Paused: {
-        addButton((LW - 200) / 2, 150, 200, 36, "Resume", 400, 18);
-        addButton((LW - 200) / 2, 196, 200, 36, "Settings", 401, 18);
-        addButton((LW - 200) / 2, 242, 200, 36, "Main Menu", 402, 18);
+        const int vw = logicalWidth();
+        const float u = float(vw) / float(LW);
+        const float bw = 200 * u;
+        addButton((vw - bw) / 2, 150 * u, bw, 36 * u, "Resume", 400, int(18 * u));
+        addButton((vw - bw) / 2, 196 * u, bw, 36 * u, "Settings", 401, int(18 * u));
+        addButton((vw - bw) / 2, 242 * u, bw, 36 * u, "Main Menu", 402, int(18 * u));
         break;
     }
     case Screen::GameOver: {
-        addButton((LW - 200) / 2, 236, 200, 36, "New Game", 500, 18);
-        addButton((LW - 200) / 2, 282, 200, 36, "Highscores", 502, 18);
-        addButton((LW - 200) / 2, 328, 200, 36, "Main Menu", 501, 18);
+        const int vw = logicalWidth();
+        const float u = float(vw) / float(LW);
+        const float bw = 200 * u;
+        addButton((vw - bw) / 2, 236 * u, bw, 36 * u, "New Game", 500, int(18 * u));
+        addButton((vw - bw) / 2, 282 * u, bw, 36 * u, "Highscores", 502, int(18 * u));
+        addButton((vw - bw) / 2, 328 * u, bw, 36 * u, "Main Menu", 501, int(18 * u));
         break;
     }
     case Screen::Settings: {
@@ -607,10 +687,10 @@ void App::drawBackground() {
     SDL_SetRenderDrawColor(renderer_, 12, 16, 24, 255);
     SDL_RenderClear(renderer_);
     if (assets_.background()) {
-        SDL_FRect dst{0, 0, float(LW), float(LH)};
+        SDL_FRect dst{0, 0, float(viewW_), float(viewH_)};
         SDL_RenderTexture(renderer_, assets_.background(), nullptr, &dst);
     } else {
-        SDL_FRect r{0, 0, float(LW), float(LH)};
+        SDL_FRect r{0, 0, float(viewW_), float(viewH_)};
         SDL_SetRenderDrawColor(renderer_, 24, 30, 44, 255);
         SDL_RenderFillRect(renderer_, &r);
     }
@@ -728,29 +808,29 @@ std::string App::pieceName(const Piece& p) const {
     // Original colour order: 0 black, 1 blue, 2 red, 3 white, 4 yellow,
     // 5 green, 6 orange, 7 lblue, 8 purple.
     static const char* regular[9] = {
-        "set1_black", "set1_blue", "set1_red", "set1_white", "set1_yellow",
-        "set1_green", "set1_orange", "set1_lblue", "set1_purple"
+        "black", "blue", "red", "white", "yellow",
+        "green", "orange", "lblue", "purple"
     };
     switch (p.kind) {
     case PieceKind::Regular:
         return regular[std::clamp(p.color, 0, 8)];
     case PieceKind::TwoColor:
-        if (p.color == 1 && p.color2 == 3) return "set1_twocolorbluewhite";
-        if (p.color == 2 && p.color2 == 6) return "set1_twocolorredorange";
-        if (p.color == 5 && p.color2 == 4) return "set1_twocolorgreenyellow";
-        return "set1_twocolorredorange";
-    case PieceKind::Joker: return "set1_joker";
-    case PieceKind::Dynamite: return "set1_dynamite";
-    case PieceKind::Bucket: return "set1_eimer";
+        if (p.color == 1 && p.color2 == 3) return "twocolorbluewhite";
+        if (p.color == 2 && p.color2 == 6) return "twocolorredorange";
+        if (p.color == 5 && p.color2 == 4) return "twocolorgreenyellow";
+        return "twocolorredorange";
+    case PieceKind::Joker: return "joker";
+    case PieceKind::Dynamite: return "dynamite";
+    case PieceKind::Bucket: return "eimer";
     case PieceKind::Multiplier:
-        if (p.mult == 3) return "set1_3x";
-        if (p.mult == 6) return "set1_6x";
-        return "set1_9x";
-    case PieceKind::Hourglass: return "set1_hourglass";
-    case PieceKind::Magnet: return "set1_magnet";
+        if (p.mult == 3) return "3x";
+        if (p.mult == 6) return "6x";
+        return "9x";
+    case PieceKind::Hourglass: return "hourglass";
+    case PieceKind::Magnet: return "magnet";
     case PieceKind::Fan: {
         const int frame = reducedMotion_ ? 0 : int(animTime_ * 8.0f) % 5;
-        return "set1_propeller" + std::to_string(frame);
+        return "propeller" + std::to_string(frame);
     }
     default: return {};
     }
@@ -762,7 +842,8 @@ void App::drawPiece(const Piece& p, float x, float y, float scale) {
     if (name.empty()) return;
     Sprite s = assets_.sprite(name);
     if (!s.valid) {
-        SDL_FRect r{x + 4, y + 4, 28, 28};
+        const float cell = float(assets_.layout().cell);
+        SDL_FRect r{x + cell * 0.12f, y + cell * 0.12f, cell * 0.76f, cell * 0.76f};
         SDL_SetRenderDrawColor(renderer_, 200, 200, 200, 220);
         SDL_RenderFillRect(renderer_, &r);
         return;
@@ -772,7 +853,7 @@ void App::drawPiece(const Piece& p, float x, float y, float scale) {
     const float ox = x + (cell - w) * 0.5f;
     const float oy = y + (cell - w) * 0.5f;
     SDL_FRect dst{ox, oy, w, w};
-    SDL_RenderTexture(renderer_, assets_.ballAtlas(), &s.src, &dst);
+    SDL_RenderTexture(renderer_, assets_.textureFor(s), &s.src, &dst);
 
     if (colorblind_ && (p.kind == PieceKind::Regular || p.kind == PieceKind::TwoColor)) {
         static const char* letters[9] = {"K", "B", "R", "W", "Y", "G", "O", "L", "P"};
@@ -791,15 +872,21 @@ void App::drawMovePath(const std::vector<Cell>& path) {
     };
     const float pulse = 0.75f + 0.25f * std::sin(animTime_ * 5.0f);
     const Uint8 baseAlpha = Uint8(205 * pulse);
+    const float u = float(L.cell) / 36.0f;
 
-    // The original switches the path cells to a light-blue "highlight"
-    // frame. A faint tint underneath the route gives the same read.
+    // The original switches path cells to the light-blue "emptyhigh" frame.
+    // Draw that frame first, then a thin route line on top for readability.
+    const Sprite high = assets_.sprite("emptyhigh");
     for (size_t i = 1; i < path.size(); ++i) {
         SDL_FRect r{float(L.boardX + path[i].x * L.cell),
                     float(L.boardY + path[i].y * L.cell),
                     float(L.cell), float(L.cell)};
-        SDL_SetRenderDrawColor(renderer_, 120, 205, 255, Uint8(38 * pulse));
-        SDL_RenderFillRect(renderer_, &r);
+        if (high.valid && assets_.textureFor(high)) {
+            SDL_RenderTexture(renderer_, assets_.textureFor(high), &high.src, &r);
+        } else {
+            SDL_SetRenderDrawColor(renderer_, 120, 205, 255, Uint8(38 * pulse));
+            SDL_RenderFillRect(renderer_, &r);
+        }
     }
 
     for (size_t i = 0; i + 1 < path.size(); ++i) {
@@ -811,7 +898,8 @@ void App::drawMovePath(const std::vector<Cell>& path) {
         if (len < 0.001f) continue;
         const float nx = -dy / len;
         const float ny = dx / len;
-        for (int off = -3; off <= 3; ++off) {
+        const int span = std::max(1, int(std::lround(3.0f * u)));
+        for (int off = -span; off <= span; ++off) {
             const Uint8 alpha = off == 0 ? baseAlpha : Uint8(baseAlpha * 0.30f);
             SDL_SetRenderDrawColor(renderer_, 110, 205, 255, alpha);
             SDL_RenderLine(renderer_, a.x + nx * off, a.y + ny * off,
@@ -821,14 +909,16 @@ void App::drawMovePath(const std::vector<Cell>& path) {
 
     for (size_t i = 1; i + 1 < path.size(); ++i) {
         const SDL_FPoint p = center(path[i]);
-        SDL_FRect dot{p.x - 2.5f, p.y - 2.5f, 5, 5};
+        const float d = 2.5f * u;
+        SDL_FRect dot{p.x - d, p.y - d, d * 2, d * 2};
         SDL_SetRenderDrawColor(renderer_, 190, 235, 255, Uint8(225 * pulse));
         SDL_RenderFillRect(renderer_, &dot);
     }
 
     const SDL_FPoint dst = center(path.back());
     for (int r = 7; r <= 11; r += 4) {
-        SDL_FRect ring{dst.x - r, dst.y - r, float(2 * r), float(2 * r)};
+        const float rr = float(r) * u;
+        SDL_FRect ring{dst.x - rr, dst.y - rr, rr * 2, rr * 2};
         SDL_SetRenderDrawColor(renderer_, 165, 225, 255, Uint8(190 * pulse));
         SDL_RenderRect(renderer_, &ring);
     }
@@ -836,15 +926,17 @@ void App::drawMovePath(const std::vector<Cell>& path) {
 
 void App::drawCellHighlight(int x, int y, SDL_Color color, bool fill) {
     const AlsLayout& L = assets_.layout();
-    SDL_FRect r{float(L.boardX + x * L.cell + 1), float(L.boardY + y * L.cell + 1),
-                float(L.cell - 2), float(L.cell - 2)};
+    const float u = float(L.cell) / 36.0f;
+    const float inset = std::max(1.0f, 1.0f * u);
+    SDL_FRect r{float(L.boardX + x * L.cell) + inset, float(L.boardY + y * L.cell) + inset,
+                float(L.cell) - inset * 2, float(L.cell) - inset * 2};
     if (fill) {
         SDL_SetRenderDrawColor(renderer_, color.r, color.g, color.b, color.a);
         SDL_RenderFillRect(renderer_, &r);
     }
     SDL_SetRenderDrawColor(renderer_, color.r, color.g, color.b, 255);
     SDL_RenderRect(renderer_, &r);
-    SDL_FRect r2{r.x + 1, r.y + 1, r.w - 2, r.h - 2};
+    SDL_FRect r2{r.x + inset, r.y + inset, r.w - inset * 2, r.h - inset * 2};
     SDL_RenderRect(renderer_, &r2);
 }
 
@@ -852,12 +944,12 @@ void App::drawBoardPiece(int x, int y, const Piece& p) {
     const AlsLayout& L = assets_.layout();
     const float px = float(L.boardX + x * L.cell);
     const float py = float(L.boardY + y * L.cell);
-    float scale = 0.80f;
+    float scale = 1.0f;
     if (!reducedMotion_) {
         for (const SpawnAnim& s : game_.spawnAnims()) {
             if (s.x == x && s.y == y) {
                 const float t = std::min(1.0f, s.t / 0.22f);
-                scale = 0.80f * (0.55f + 0.45f * t);
+                scale = 0.55f + 0.45f * t;
                 break;
             }
         }
@@ -867,6 +959,7 @@ void App::drawBoardPiece(int x, int y, const Piece& p) {
 
 void App::drawHud() {
     const AlsLayout& L = assets_.layout();
+    const float k = float(L.backgroundW) / 1273.0f;
 
     // The original background already contains the labels and boxes. Only add
     // labels when the placeholder theme is in use.
@@ -877,22 +970,29 @@ void App::drawHud() {
             drawText("TIME", 10, 205, 10, SDL_Color{220, 230, 245, 200});
         }
     } else {
-        // The original draws the cropped caption sprites from the layout
-        // sheet, not text. They are authored at the 1273x890 set-3 size and
-        // scaled by the same factor as the set-1 background.
-        const float k = float(L.backgroundW) / 1273.0f;
+        // The original draws cropped caption sprites from the layout sheet,
+        // not text. The sheet is always the full set3 sheet; the set1/set2
+        // captions are scaled by the same factor as their background.
         auto drawCaption = [&](const char* name, int x, int y) {
             Sprite s = assets_.sprite(name);
-            if (!s.valid) return;
+            if (!s.valid || !assets_.sheet()) return;
             SDL_FRect dst{float(x), float(y), s.src.w * k, s.src.h * k};
-            SDL_RenderTexture(renderer_, assets_.background(), &s.src, &dst);
+            SDL_RenderTexture(renderer_, assets_.sheet(), &s.src, &dst);
         };
-        drawCaption(game_.score() >= 2000 ? "set1_scorecaption2000" : "set1_scorecaption0",
-                    L.scoreCaptionX, L.scoreCaptionY);
-        drawCaption("set1_previewcaption0", L.previewCaptionX, L.previewCaptionY);
+        // The "2000" caption variants belong to the separate 2000 edition,
+        // not to a score threshold. Use the standard captions for 1.81.
+        drawCaption("scorecaption0", L.scoreCaptionX, L.scoreCaptionY);
+        drawCaption("previewcaption0", L.previewCaptionX, L.previewCaptionY);
         if (game_.timeBased()) {
-            drawCaption("set1_timecaption0", L.timeCaptionX, L.timeCaptionY);
+            drawCaption("timecaption0", L.timeCaptionX, L.timeCaptionY);
         }
+        if (L.undoCaptionX || L.undoCaptionY) {
+            drawCaption("undocaption0", L.undoCaptionX, L.undoCaptionY);
+        }
+        drawCaption(sfxOn_ ? "soundbutton_enabled" : "soundbutton_disabled",
+                    L.soundButtonX, L.soundButtonY);
+        drawCaption(musicOn_ ? "musicbutton_enabled" : "musicbutton_disabled",
+                    L.musicButtonX, L.musicButtonY);
     }
 
     char scoreBuf[32];
@@ -908,6 +1008,19 @@ void App::drawHud() {
     }
 
     if (game_.timeBased()) {
+        // The time bewell is a separate crop of the layout sheet in the set3
+        // script. set1/set2 use the transformed version of the same crop.
+        if (assets_.hasOriginalArt() && assets_.sheet()) {
+            Sprite bw = assets_.sprite("timebewell");
+            if (!bw.valid) {
+                bw.src = SDL_FRect{19, 257, 281, 103};
+                bw.valid = true;
+                bw.sheet = SpriteSheet::Background;
+            }
+            SDL_FRect dst{float(L.timeBewellX), float(L.timeBewellY),
+                          bw.src.w * k, bw.src.h * k};
+            SDL_RenderTexture(renderer_, assets_.sheet(), &bw.src, &dst);
+        }
         const int t = std::max(0, game_.timeLeft());
         char buf[32];
         std::snprintf(buf, sizeof(buf), "%d:%02d", t / 60, t % 60);
@@ -918,11 +1031,11 @@ void App::drawHud() {
 
     // Preview column.
     const auto& preview = game_.preview();
-    const int shownPreview = std::min({int(preview.size()), L.maxPreview, 7});
+    const int shownPreview = std::min({int(preview.size()), L.maxPreview, L.maxPreviewShown});
     for (int i = 0; i < shownPreview; ++i) {
         const float px = float(L.previewX);
         const float py = float(L.previewY + i * (L.cell + L.previewGap));
-        drawPiece(preview[i], px, py, 0.75f);
+        drawPiece(preview[i], px, py, 1.0f);
     }
 }
 
@@ -931,20 +1044,19 @@ void App::drawGame() {
 
     // Empty cells / board grid. The original empty-cell sprite is opaque and
     // covers the layout sheet that the background texture contains.
-    const Sprite empty = assets_.sprite("set1_empty");
+    const Sprite empty = assets_.sprite("empty");
     for (int y = 0; y < Game::N; ++y) {
         for (int x = 0; x < Game::N; ++x) {
             SDL_FRect r{float(L.boardX + x * L.cell), float(L.boardY + y * L.cell),
                         float(L.cell), float(L.cell)};
-            if (empty.valid && assets_.ballAtlas()) {
-                SDL_RenderTexture(renderer_, assets_.ballAtlas(), &empty.src, &r);
+            if (empty.valid && assets_.textureFor(empty)) {
+                SDL_RenderTexture(renderer_, assets_.textureFor(empty), &empty.src, &r);
             } else {
                 SDL_SetRenderDrawColor(renderer_, 150, 160, 175, 255);
                 SDL_RenderFillRect(renderer_, &r);
+                SDL_SetRenderDrawColor(renderer_, 70, 82, 102, 90);
+                SDL_RenderRect(renderer_, &r);
             }
-            SDL_SetRenderDrawColor(renderer_, 70, 82, 102, 90);
-            SDL_FRect border{r.x, r.y, r.w, r.h};
-            SDL_RenderRect(renderer_, &border);
         }
     }
 
@@ -984,14 +1096,14 @@ void App::drawGame() {
             const float cx = a.x + (b.x - a.x) * f;
             const float cy = a.y + (b.y - a.y) * f;
             const float px = float(L.boardX) + cx * L.cell;
-            const float py = float(L.boardY) + cy * L.cell - std::sin(f * 3.14159265f) * 1.2f;
-            drawPiece(m.piece, px, py, 0.80f);
+            const float py = float(L.boardY) + cy * L.cell - std::sin(f * 3.14159265f) * (L.cell / 36.0f * 1.2f);
+            drawPiece(m.piece, px, py, 1.0f);
         } else {
             float t = std::min(1.0f, m.t / std::max(0.001f, m.duration));
             t = 1.0f - (1.0f - t) * (1.0f - t);
             const float px = float(L.boardX) + (m.fx + (m.tx - m.fx) * t) * L.cell;
             const float py = float(L.boardY) + (m.fy + (m.ty - m.fy) * t) * L.cell;
-            drawPiece(m.piece, px, py, 0.80f);
+            drawPiece(m.piece, px, py, 1.0f);
         }
     }
 
@@ -1000,11 +1112,11 @@ void App::drawGame() {
         SDL_SetTextureBlendMode(assets_.ballAtlas(), SDL_BLENDMODE_ADD);
         for (const Explosion& e : game_.explosions()) {
             const int frame = std::clamp(int(e.t / 0.45f * 14.0f), 0, 13);
-            Sprite s = assets_.sprite("set1_explosion" + std::to_string(frame));
-            if (!s.valid) continue;
+            Sprite s = assets_.sprite("explosion" + std::to_string(frame));
+            if (!s.valid || !assets_.textureFor(s)) continue;
             SDL_FRect dst{float(L.boardX + e.x * L.cell), float(L.boardY + e.y * L.cell),
                           float(L.cell), float(L.cell)};
-            SDL_RenderTexture(renderer_, assets_.ballAtlas(), &s.src, &dst);
+            SDL_RenderTexture(renderer_, assets_.textureFor(s), &s.src, &dst);
         }
         SDL_SetTextureBlendMode(assets_.ballAtlas(), SDL_BLENDMODE_BLEND);
     }
@@ -1019,12 +1131,13 @@ void App::drawGame() {
 
     drawHud();
 
-    // Original title lettering, positioned by the .als layout.
-    Sprite title = assets_.sprite("set1_title0");
+    // Original title lettering, positioned by the .als layout. The sheet has
+    // no title of its own; the title sprite carries its own soft shadow.
+    Sprite title = assets_.sprite("title0");
     if (title.valid && assets_.titleTexture()) {
-        SDL_FRect dst{3, 4, title.src.w, title.src.h};
+        SDL_FRect dst{float(L.titleX), float(L.titleY), title.src.w, title.src.h};
         SDL_RenderTexture(renderer_, assets_.titleTexture(), &title.src, &dst);
-    } else {
+    } else if (!assets_.hasOriginalArt()) {
         drawTextShadow("ARCADE LINES", 10, 10, 24, SDL_Color{235, 245, 255, 255});
     }
 }
@@ -1068,22 +1181,24 @@ void App::drawModeSelect() {
 }
 
 void App::drawPaused() {
+    const float u = float(viewW_) / float(LW);
     SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 170);
-    SDL_FRect overlay{0, 0, float(LW), float(LH)};
+    SDL_FRect overlay{0, 0, float(viewW_), float(viewH_)};
     SDL_RenderFillRect(renderer_, &overlay);
-    drawTextShadow("PAUSED", LW / 2.0f, 90, 34, SDL_Color{235, 245, 255, 255}, 1);
-    drawText("Score: " + std::to_string(game_.score()), LW / 2.0f, 124, 16,
+    drawTextShadow("PAUSED", viewW_ / 2.0f, 90 * u, int(34 * u), SDL_Color{235, 245, 255, 255}, 1);
+    drawText("Score: " + std::to_string(game_.score()), viewW_ / 2.0f, 124 * u, int(16 * u),
              SDL_Color{255, 225, 120, 255}, 1);
 }
 
 void App::drawGameOver() {
+    const float u = float(viewW_) / float(LW);
     SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 180);
-    SDL_FRect overlay{0, 0, float(LW), float(LH)};
+    SDL_FRect overlay{0, 0, float(viewW_), float(viewH_)};
     SDL_RenderFillRect(renderer_, &overlay);
-    drawTextShadow("GAME OVER", LW / 2.0f, 84, 38, SDL_Color{255, 120, 100, 255}, 1);
-    drawText("Score: " + std::to_string(game_.score()), LW / 2.0f, 140, 22,
+    drawTextShadow("GAME OVER", viewW_ / 2.0f, 84 * u, int(38 * u), SDL_Color{255, 120, 100, 255}, 1);
+    drawText("Score: " + std::to_string(game_.score()), viewW_ / 2.0f, 140 * u, int(22 * u),
              SDL_Color{255, 255, 255, 255}, 1);
-    drawText("Best: " + std::to_string(bestScore(game_.level().handle)), LW / 2.0f, 170, 16,
+    drawText("Best: " + std::to_string(bestScore(game_.level().handle)), viewW_ / 2.0f, 170 * u, int(16 * u),
              SDL_Color{255, 225, 120, 255}, 1);
 }
 
@@ -1188,7 +1303,41 @@ void App::drawSliders() {
     }
 }
 
-void App::render() {
+int App::logicalWidth() const {
+    if (screen_ == Screen::Playing || screen_ == Screen::Paused || screen_ == Screen::GameOver) {
+        return assets_.layout().backgroundW;
+    }
+    return LW;
+}
+
+int App::logicalHeight() const {
+    if (screen_ == Screen::Playing || screen_ == Screen::Paused || screen_ == Screen::GameOver) {
+        return assets_.layout().backgroundH;
+    }
+    return LH;
+}
+
+void App::ensureFrame(int w, int h) {
+    if (frame_ && frameW_ == w && frameH_ == h) return;
+    if (frame_) SDL_DestroyTexture(frame_);
+    frame_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_RGBA32,
+                               SDL_TEXTUREACCESS_TARGET, w, h);
+    frameW_ = w;
+    frameH_ = h;
+    if (frame_) {
+        SDL_SetTextureScaleMode(frame_, SDL_SCALEMODE_NEAREST);
+        SDL_SetTextureBlendMode(frame_, SDL_BLENDMODE_NONE);
+    }
+}
+
+void App::renderFrame(int w, int h) {
+    ensureFrame(w, h);
+    viewW_ = w;
+    viewH_ = h;
+    SDL_SetRenderTarget(renderer_, frame_);
+    SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
+    SDL_RenderClear(renderer_);
+
     drawBackground();
 
     switch (screen_) {
@@ -1204,6 +1353,45 @@ void App::render() {
 
     drawButtons();
     if (screen_ == Screen::Settings) drawSliders();
+}
+
+void App::presentFrame(int w, int h) {
+    SDL_SetRenderTarget(renderer_, nullptr);
+
+    int outW = w;
+    int outH = h;
+    SDL_GetRenderOutputSize(renderer_, &outW, &outH);
+    if (outW <= 0 || outH <= 0) {
+        outW = w;
+        outH = h;
+    }
+
+    const ViewTransform t = computeViewTransform(outW, outH, w, h);
+    const float dstW = float(w) * t.scale;
+    const float dstH = float(h) * t.scale;
+    SDL_FRect dst{t.ox, t.oy, dstW, dstH};
+
+    SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
+    SDL_RenderClear(renderer_);
+    SDL_RenderTexture(renderer_, frame_, nullptr, &dst);
+}
+
+void App::toLogical(float wx, float wy, float& lx, float& ly) const {
+    int outW = 0;
+    int outH = 0;
+    SDL_GetRenderOutputSize(renderer_, &outW, &outH);
+    const int w = logicalWidth();
+    const int h = logicalHeight();
+    const ViewTransform t = computeViewTransform(outW, outH, w, h);
+    lx = (wx - t.ox) / t.scale;
+    ly = (wy - t.oy) / t.scale;
+}
+
+void App::render() {
+    const int w = logicalWidth();
+    const int h = logicalHeight();
+    renderFrame(w, h);
+    presentFrame(w, h);
 }
 
 int App::run() {
@@ -1242,7 +1430,7 @@ int App::run() {
                 }
             } else if (e.type == SDL_EVENT_MOUSE_MOTION) {
                 float lx = 0, ly = 0;
-                SDL_RenderCoordinatesFromWindow(renderer_, e.motion.x, e.motion.y, &lx, &ly);
+                toLogical(e.motion.x, e.motion.y, lx, ly);
                 mouseX_ = lx;
                 mouseY_ = ly;
                 if (activeSlider_) {
@@ -1255,7 +1443,7 @@ int App::run() {
                 }
             } else if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
                 float lx = 0, ly = 0;
-                SDL_RenderCoordinatesFromWindow(renderer_, e.button.x, e.button.y, &lx, &ly);
+                toLogical(e.button.x, e.button.y, lx, ly);
                 mouseX_ = lx;
                 mouseY_ = ly;
                 if (e.button.button == SDL_BUTTON_LEFT) {
@@ -1279,7 +1467,7 @@ int App::run() {
             } else if (e.type == SDL_EVENT_MOUSE_BUTTON_UP) {
                 if (e.button.button == SDL_BUTTON_LEFT) {
                     float lx = 0, ly = 0;
-                    SDL_RenderCoordinatesFromWindow(renderer_, e.button.x, e.button.y, &lx, &ly);
+                    toLogical(e.button.x, e.button.y, lx, ly);
                     if (dragCandidate_ && screen_ == Screen::Playing &&
                         !game_.gameOver() && !game_.moveAnim().active) {
                         int cx = 0, cy = 0;
@@ -1604,8 +1792,11 @@ int App::screenshot(const std::string& path, int mode, uint32_t seed, int moves,
         }
     }
     buildUI();
-    render();
+    const int lw = logicalWidth();
+    const int lh = logicalHeight();
+    renderFrame(lw, lh);
     SDL_Surface* surf = SDL_RenderReadPixels(renderer_, nullptr);
+    SDL_SetRenderTarget(renderer_, nullptr);
     if (!surf) {
         std::fprintf(stderr, "SDL_RenderReadPixels failed: %s\n", SDL_GetError());
         return 1;
