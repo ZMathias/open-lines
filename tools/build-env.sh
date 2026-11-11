@@ -4,6 +4,10 @@
 # The host has no system compiler, so a GCC/CMake/Ninja toolchain is extracted
 # into the user-space prefix by /home/archvm/opt/arcade/resolve_build.py.
 #
+# With the system packages installed (base-devel, cmake, ninja, sdl3,
+# sdl3_ttf, libopenmpt, libvorbis, libogg), this script is unnecessary; use
+# cmake directly.
+#
 # Usage:
 #   . tools/build-env.sh
 #   cmake --build build -j

@@ -10,13 +10,24 @@ scripts expect a user-provided extracted install.
 
 ## Setup
 
-Either install the tools system-wide:
+The cleanest setup is to install the system packages (Arch names):
 
 ```bash
-wine xorg-server-xvfb imagemagick xdotool python-pillow python-numpy
+sudo pacman -S --needed base-devel git cmake ninja pkgconf \
+  sdl3 sdl3_ttf libopenmpt libvorbis libogg \
+  wine innoextract \
+  xorg-server-xvfb xorg-xauth xorg-xkbcomp xkeyboard-config xdotool \
+  imagemagick python-pillow python-numpy \
+  alsa-utils pavucontrol ffmpeg \
+  mesa vulkan-icd-loader \
+  xorg-xprop xorg-xrandr \
+  noto-fonts ttf-dejavu
 ```
 
-or use the user-space prefix this recon used:
+If Wine needs 32-bit host libraries, enable `[multilib]` and add
+`lib32-glibc lib32-gcc-libs`.
+
+Alternatively, use the user-space prefix this recon used:
 
 ```text
 ~/opt/arcade/

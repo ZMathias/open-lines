@@ -5,7 +5,9 @@ Arcade Lines 1.81 headless and compared it with the port.  Read this first if
 the chat context was cleared.  It contains the setup, exact paths, verified
 ground truth, harness usage, the RE mapping, and the remaining work.
 
-Companion chapter: [08 — Live oracle](08-live-oracle.md).
+Companion chapters:
+[08 — Live oracle](08-live-oracle.md) and
+[10 — Open issues for the next investigation session](10-open-issues.md).
 
 ---
 
@@ -103,11 +105,44 @@ Verified results:
 
 ---
 
+## 1b. Next session priorities
+
+The next investigation session should start with
+[10 — Open issues](10-open-issues.md).  The four user-reported defects are:
+
+1. soundtrack silent;
+2. ball sound effect plays far too often (selection/move as well as spawn);
+3. 1px column drift and pixelated green-ball edges;
+4. custom Win95-style menu bar and low-res escape/pause menu to be replaced
+   with platform-native toolbar/menu items.
+
+That chapter contains the exact code paths, likely causes, investigation steps,
+and suggested fixes.
+
+---
+
 ## 2. Machine and tooling
 
-Host: Arch Linux, user `archvm`, **no usable sudo password**.  System packages
-are minimal: no `git`, `gcc`, `cmake`, `make`, `wine`, `Xvfb`, ImageMagick, or
-xdotool.  Ghidra 12.1.2 is installed at `/opt/ghidra` with Java 27.
+Host: Arch Linux, user `archvm`.  `git` is now installed system-wide.  A
+user-space GCC/CMake/Ninja toolchain is extracted under
+`/home/archvm/opt/arcade/root`; use `tools/build-env.sh`.
+
+For a clean system-wide setup, install:
+
+```bash
+sudo pacman -S --needed base-devel git cmake ninja pkgconf \
+  sdl3 sdl3_ttf libopenmpt libvorbis libogg \
+  wine innoextract \
+  xorg-server-xvfb xorg-xauth xorg-xkbcomp xkeyboard-config xdotool \
+  imagemagick python-pillow python-numpy \
+  alsa-utils pavucontrol ffmpeg \
+  mesa vulkan-icd-loader \
+  xorg-xprop xorg-xrandr \
+  noto-fonts ttf-dejavu
+```
+
+Enable `[multilib]` and add `lib32-glibc lib32-gcc-libs` only if Wine needs
+32-bit host libraries.
 
 A user-space prefix was built without root:
 
