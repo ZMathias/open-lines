@@ -55,6 +55,14 @@ struct Match {
 
 struct Explosion { int x = 0; int y = 0; float t = 0; };
 struct SpawnAnim { int x = 0; int y = 0; float t = 0; };
+struct Dissolve { int x = 0; int y = 0; Piece piece; float t = 0; };
+struct ScorePopup { int x = 0; int y = 0; int points = 0; float t = 0; };
+struct FanBlow {
+    int fromX = 0, fromY = 0, toX = 0, toY = 0;
+    Piece piece;
+    float t = 0;
+    float duration = 0.25f;
+};
 
 class Game {
 public:
@@ -91,6 +99,9 @@ public:
     const std::vector<Piece>& preview() const { return preview_; }
 
     const std::vector<Explosion>& explosions() const { return explosions_; }
+    const std::vector<Dissolve>& dissolves() const { return dissolves_; }
+    const std::vector<ScorePopup>& scorePopups() const { return scorePopups_; }
+    const std::vector<FanBlow>& fanBlows() const { return fanBlows_; }
     const std::vector<SpawnAnim>& spawnAnims() const { return spawnAnims_; }
 
     struct MoveAnim {
@@ -132,13 +143,20 @@ private:
     };
 
     Piece spawnPiece();
-    void fillPreview();
+    void fillPreview(int count);
     void placeStartBalls();
+    void placeOnRandomEmpty(const Piece& p);
     void resetSchedule();
     void advanceSchedule();
-    void spawn(int count);
+    void spawnFromQueue();
+    void spawnAndRefill();
+    int emptyCellCount() const;
+    int refillCount(int base, int empty) const;
     std::vector<Match> findMatches() const;
     bool resolveMatches();
+    // Called when the move animation reaches its destination. Keeping match
+    // resolution here makes clears happen on arrival instead of mid-flight.
+    void finishMove();
     void applyBucket(const Cell& cell);
     void applyFan(const Cell& cell);
     int mostFrequentColor(const std::vector<Cell>& cells) const;
@@ -169,9 +187,15 @@ private:
     // relocate entries while a move is being recorded.
     std::deque<UndoState> undoStack_;
     std::vector<Explosion> explosions_;
+    std::vector<Dissolve> dissolves_;
+    std::vector<ScorePopup> scorePopups_;
+    std::vector<FanBlow> fanBlows_;
     std::vector<SpawnAnim> spawnAnims_;
+    int lastMoveToX_ = -1;
+    int lastMoveToY_ = -1;
     std::vector<Event> events_;
     MoveAnim moveAnim_;
+    bool pendingMove_ = false;
 
     std::mt19937 rng_;
     uint32_t seed_ = 1;

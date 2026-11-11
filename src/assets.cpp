@@ -333,11 +333,17 @@ void Assets::destroy() {
     if (balls_.tex) SDL_DestroyTexture(balls_.tex);
     if (font_.tex) SDL_DestroyTexture(font_.tex);
     if (title_.tex) SDL_DestroyTexture(title_.tex);
+    if (glitzern_.tex) SDL_DestroyTexture(glitzern_.tex);
+    if (splash_.tex) SDL_DestroyTexture(splash_.tex);
     background_ = {};
     sheet_ = {};
     balls_ = {};
     font_ = {};
     title_ = {};
+    glitzern_ = {};
+    splash_ = {};
+    sounds_.clear();
+    musicData_.clear();
 }
 
 Sprite Assets::sprite(const std::string& name) const {
@@ -361,10 +367,13 @@ const SoundData* Assets::sound(const std::string& name) const {
 }
 
 bool Assets::load(SDL_Renderer* renderer, const std::string& dataDir, std::string* error,
-                  int maxWidth, int maxHeight) {
+                  int maxWidth, int maxHeight, int preferredSet) {
+    // Reloading a different graphics size must not leak the old textures or
+    // leave stale SoundData pointers in the audio mixer.
+    destroy();
     renderer_ = renderer;
     dataDir_ = dataDir;
-    originalArt_ = loadOriginal(renderer, dataDir, maxWidth, maxHeight);
+    originalArt_ = loadOriginal(renderer, dataDir, maxWidth, maxHeight, preferredSet);
     if (!originalArt_) {
         makePlaceholder(renderer);
         if (error) *error = "Original assets not found; using placeholder art.";
@@ -375,7 +384,7 @@ bool Assets::load(SDL_Renderer* renderer, const std::string& dataDir, std::strin
 }
 
 bool Assets::loadOriginal(SDL_Renderer* renderer, const std::string& dir,
-                          int maxWidth, int maxHeight) {
+                          int maxWidth, int maxHeight, int preferredSet) {
     struct Candidate { int set; const char* als; int w; int h; };
     static const Candidate candidates[] = {
         {3, "/resources/Blue Star_Set3.als", 1273, 890},
@@ -383,6 +392,12 @@ bool Assets::loadOriginal(SDL_Renderer* renderer, const std::string& dir,
         {1, "/resources/Blue Star_Set1.als", 578, 404},
     };
     constexpr int candidateCount = int(sizeof(candidates) / sizeof(candidates[0]));
+    int order[candidateCount] = {0, 1, 2};
+    if (preferredSet == 1) {
+        order[0] = 2; order[1] = 1; order[2] = 0;
+    } else if (preferredSet == 2) {
+        order[0] = 1; order[1] = 0; order[2] = 2;
+    }
     const std::string resDir = dir + "/resources/";
 
     auto parseDoc = [](const std::string& text, AlsDoc& out) {
@@ -432,7 +447,7 @@ bool Assets::loadOriginal(SDL_Renderer* renderer, const std::string& dir,
     int sizeSet = 0;
     for (int pass = 0; pass < 2 && sizeSet == 0; ++pass) {
         for (int i = 0; i < candidateCount; ++i) {
-            const Candidate& c = candidates[pass == 0 ? i : candidateCount - 1 - i];
+            const Candidate& c = candidates[pass == 0 ? order[i] : candidateCount - 1 - i];
             if (pass == 0 && maxWidth > 0 && maxHeight > 0 &&
                 (c.w > maxWidth || c.h > maxHeight)) {
                 continue;
@@ -527,7 +542,6 @@ bool Assets::loadOriginal(SDL_Renderer* renderer, const std::string& dir,
     layout_.previewY = get("previewy", layout_.previewY);
     layout_.previewGap = get("previewgap", layout_.previewGap);
     layout_.maxPreview = getInt(doc.strings, "max_preview_size", layout_.maxPreview);
-    layout_.maxPreviewShown = 7;
 
     layout_.scoreX = get("scorex", layout_.scoreX);
     layout_.scoreY = get("scorey", layout_.scoreY);
@@ -660,6 +674,17 @@ bool Assets::loadOriginal(SDL_Renderer* renderer, const std::string& dir,
         title_.h = title.h;
     }
 
+    // Additive sparkle used by the normal-ball dissolve animation.
+    Image glitz;
+    const std::string glitzFile = "bluestar_set" + std::to_string(sizeSet) + "_glitzern2.tga";
+    if (loadImage(resDir + glitzFile, glitz)) {
+        glitzern_.tex = makeTexture(renderer, glitz.px.data(), glitz.w, glitz.h,
+                                    SDL_SCALEMODE_LINEAR);
+        glitzern_.w = glitz.w;
+        glitzern_.h = glitz.h;
+        if (glitzern_.tex) SDL_SetTextureBlendMode(glitzern_.tex, SDL_BLENDMODE_ADD);
+    }
+
     // Font atlas + alpha.
     Image font, fontAlpha;
     if (loadImage(resDir + fontFile, font)) {
@@ -686,6 +711,14 @@ bool Assets::loadOriginal(SDL_Renderer* renderer, const std::string& dir,
         font_.tex = makeTexture(renderer, fontOut.px.data(), fontOut.w, fontOut.h);
         font_.w = fontOut.w;
         font_.h = fontOut.h;
+    }
+
+    // Original TMainForm splash art (400x240 in the 1.81 assets).
+    Image splash;
+    if (loadImage(resDir + "splashscreen0.jpg", splash)) {
+        splash_.tex = makeTexture(renderer, splash.px.data(), splash.w, splash.h);
+        splash_.w = splash.w;
+        splash_.h = splash.h;
     }
 
     // Sounds

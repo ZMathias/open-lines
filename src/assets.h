@@ -45,7 +45,6 @@ struct AlsLayout {
     int previewY = 85;
     int previewGap = 3;
     int maxPreview = 8;
-    int maxPreviewShown = 7;
 
     int scoreX = 72;
     int scoreY = 139;
@@ -98,7 +97,8 @@ public:
     // When non-zero the loader prefers the largest graphics set that fits and
     // falls back to set2/set1; zero means "no display limit" (set3 first).
     bool load(SDL_Renderer* renderer, const std::string& dataDir,
-              std::string* error = nullptr, int maxWidth = 0, int maxHeight = 0);
+              std::string* error = nullptr, int maxWidth = 0, int maxHeight = 0,
+              int preferredSet = 0);
 
     bool hasOriginalArt() const { return originalArt_; }
     const AlsLayout& layout() const { return layout_; }
@@ -107,9 +107,13 @@ public:
     SDL_Texture* ballAtlas() const { return balls_.tex; }
     SDL_Texture* fontAtlas() const { return font_.tex; }
     SDL_Texture* titleTexture() const { return title_.tex; }
+    SDL_Texture* glitzernTexture() const { return glitzern_.tex; }
+    const Texture& glitzernTextureSize() const { return glitzern_; }
+    SDL_Texture* splash() const { return splash_.tex; }
     const Texture& backgroundTexture() const { return background_; }
     const Texture& ballTexture() const { return balls_; }
     const Texture& fontTexture() const { return font_; }
+    const Texture& splashTexture() const { return splash_; }
 
     Sprite sprite(const std::string& name) const;
     SDL_Texture* textureFor(const Sprite& s) const;
@@ -121,7 +125,7 @@ public:
 
 private:
     bool loadOriginal(SDL_Renderer* renderer, const std::string& dataDir,
-                      int maxWidth, int maxHeight);
+                      int maxWidth, int maxHeight, int preferredSet);
     void makePlaceholder(SDL_Renderer* renderer);
     void destroy();
 
@@ -134,6 +138,8 @@ private:
     Texture balls_;
     Texture font_;
     Texture title_;
+    Texture glitzern_; // additive sparkle for the dissolve animation
+    Texture splash_;
     std::map<std::string, SoundData> sounds_;
     std::vector<uint8_t> musicData_;
 };

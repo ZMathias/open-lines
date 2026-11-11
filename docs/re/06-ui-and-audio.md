@@ -60,19 +60,23 @@ localization.
 
 The port reproduces the following screens:
 
-- main menu,
-- mode selection,
+- main menu (`TMainForm`: 650×490 black client area, 400×240 splash, menu bar),
 - gameplay,
 - pause overlay,
-- settings,
+- port settings,
 - highscores,
-- help / how to play,
+- game statistics,
+- help / strategy hints / detailed rules / about,
 - game over.
 
-The menu captions and mode names come from the English resources. The
-original menu is a VCL form; the DFM resources are embedded in the executable
-and have not been fully extracted. The port's layout is therefore a faithful
-reconstruction, not a pixel-exact copy of the VCL form.
+The main menu is no longer a dark panel with large buttons. It uses the
+original splash art and a custom menu bar transcribed from the embedded
+`TMainForm` DFM: `Game`, `Game Difficulty`, `Graphics Settings`,
+`Sound Volume`, and `Help`. Difficulty is selected from the
+`Game Difficulty` submenu, so there is no separate mode-selection screen.
+Promotional, trial, registration, and “buy now” items are omitted because the
+port is DRM-free. Port-only options live in `Graphics Settings > Port
+Settings...`.
 
 ## HUD
 
@@ -85,8 +89,9 @@ reconstruction, not a pixel-exact copy of the VCL form.
 | Combo | `TFivepStatistics + 0x1e4` |
 | Preview | `TPreviewBallBuffer` |
 
-The score is drawn with leading zeros in the original bitmap font. The port
-uses `%06d` for the score and `%d:%02d` for the timer.
+The score is **not** zero-padded in the original (a verified clear showed
+`5`, not `000005`).  The digits are blue with a white outline.  The port now
+uses `%d` plus `drawBitmapTextOutlined()`; the timer still uses `%d:%02d`.
 
 ## Selection and path styling
 
@@ -135,12 +140,13 @@ Linux).
 
 ## Still approximate
 
-- The exact VCL form geometry and menu captions are reconstructed, not
-  extracted.
+- The original menu bar is drawn by Windows. The port matches the captions,
+  grouping, and layout with a custom menu bar and Noto Sans; the native font
+  rendering is not pixel-identical.
 - The original font atlas uses a different glyph order per skin; the port
   reads the `.als` rectangles, so it follows the skin.
-- The “Next Balls: N” label sits slightly close to the preview column in the
-  small skin. This is a layout polish item, not a logic bug.
-- The main menu and settings screens still use the port's 578×404 panel; the
-  original VCL menu is replaced in step 3 of the plan.
+- `Autosave Game` and `Show Hints During Game` are present and toggle their
+  saved flags, but autosave/hint gameplay is not fully implemented.
+- `Adjust Custom Level` is present but does not yet open the custom-level
+  editor.
 - The original's exact button hover states are not fully reproduced.

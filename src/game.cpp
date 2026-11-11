@@ -7,7 +7,6 @@
 
 namespace {
 constexpr int kPreviewSize = 9;   // MAX_NEXTBALLS
-constexpr int kPreviewShown = 7;  // MAX_NEXTBALLS_SHOWN
 }
 
 Game::Game() {
@@ -15,7 +14,6 @@ Game::Game() {
     seed_ = rd();
     rng_.seed(seed_);
     for (auto& row : board_) for (auto& p : row) p = Piece{};
-    fillPreview();
 }
 
 void Game::setSeed(uint32_t seed) {
@@ -45,14 +43,20 @@ void Game::start(const LevelData& level) {
     resetSchedule();
 
     preview_.clear();
-    fillPreview();
     undoStack_.clear();
     explosions_.clear();
+    dissolves_.clear();
+    scorePopups_.clear();
+    fanBlows_.clear();
     spawnAnims_.clear();
+    lastMoveToX_ = lastMoveToY_ = -1;
     events_.clear();
     moveAnim_ = MoveAnim{};
+    pendingMove_ = false;
 
     placeStartBalls();
+    // StartNewGame finishes by generating exactly nextNewBalls preview balls.
+    fillPreview(nextNewBalls_);
 }
 
 void Game::resetSchedule() {
@@ -147,71 +151,71 @@ Piece Game::spawnPiece() {
     return table.front().p;
 }
 
-void Game::fillPreview() {
-    while (preview_.size() < kPreviewSize) preview_.push_back(spawnPiece());
+void Game::fillPreview(int count) {
+    for (int i = 0; i < count; ++i) preview_.push_back(spawnPiece());
+}
+
+int Game::emptyCellCount() const {
+    int n = 0;
+    for (int y = 0; y < N; ++y)
+        for (int x = 0; x < N; ++x)
+            if (board_[y][x].empty()) ++n;
+    return n;
+}
+
+void Game::placeOnRandomEmpty(const Piece& p) {
+    // BoardGetRandomFreeField: uniform over the current empty cells, no
+    // rejection rules and no row/column bias.
+    std::vector<Cell> free;
+    free.reserve(N * N);
+    for (int y = 0; y < N; ++y)
+        for (int x = 0; x < N; ++x)
+            if (board_[y][x].empty()) free.push_back({x, y});
+    if (free.empty()) return;
+    const Cell c = free[rng_() % free.size()];
+    board_[c.y][c.x] = p;
+    spawnAnims_.push_back({c.x, c.y, 0});
 }
 
 void Game::placeStartBalls() {
-    // The original creates the starting pieces through the same preview
-    // buffer: setStartNextBalls() fills NUMBER_OF_BALLS_ON_START pieces,
-    // then setBallsOnBoard(true) drops those exact pieces onto the board.
-    std::uniform_int_distribution<int> d(0, N - 1);
-    int placed = 0;
-    while (placed < level_.startBalls) {
-        int x = 0, y = 0, randomIndex = 0;
-        do {
-            if (randomIndex > 2) {
-                bool found = false;
-                for (int sx = x; sx < N && !found; ++sx) {
-                    for (int sy = y; sy < N; ++sy) {
-                        if (board_[sy][sx].empty()) { x = sx; y = sy; found = true; break; }
-                    }
-                }
-                if (found) break;
-                randomIndex = 0;
-            }
-            x = d(rng_);
-            y = d(rng_);
-            ++randomIndex;
-        } while (!board_[y][x].empty());
-
-        if (preview_.empty()) fillPreview();
-        board_[y][x] = preview_.front();
-        preview_.erase(preview_.begin());
-        fillPreview();
-        spawnAnims_.push_back({x, y, 0});
-        ++placed;
+    // StartNewGame generates startballs pieces and injects them directly;
+    // they are not taken from the preview queue.
+    for (int i = 0; i < level_.startBalls; ++i) {
+        placeOnRandomEmpty(spawnPiece());
     }
 }
 
-void Game::spawn(int count) {
-    std::uniform_int_distribution<int> d(0, N - 1);
-    for (int i = 0; i < count; ++i) {
-        if (boardFull()) break;
-        int x = 0, y = 0, randomIndex = 0, guard = 0;
-        do {
-            if (randomIndex > 2) {
-                bool found = false;
-                for (int sx = x; sx < N && !found; ++sx) {
-                    for (int sy = y; sy < N; ++sy) {
-                        if (board_[sy][sx].empty()) { x = sx; y = sy; found = true; break; }
-                    }
-                }
-                if (found) break;
-                randomIndex = 0;
-            }
-            x = d(rng_);
-            y = d(rng_);
-            ++randomIndex;
-        } while (!board_[y][x].empty() && ++guard < 512);
-        if (!board_[y][x].empty()) break;
-
-        if (preview_.empty()) fillPreview();
-        board_[y][x] = preview_.front();
-        preview_.erase(preview_.begin());
-        fillPreview();
-        spawnAnims_.push_back({x, y, 0});
+void Game::spawnFromQueue() {
+    // InjectBalls pops the queue from the back and stops when the board is
+    // full, leaving any leftovers queued.
+    while (!preview_.empty()) {
+        std::vector<Cell> free;
+        free.reserve(N * N);
+        for (int y = 0; y < N; ++y)
+            for (int x = 0; x < N; ++x)
+                if (board_[y][x].empty()) free.push_back({x, y});
+        if (free.empty()) break;
+        const Cell c = free[rng_() % free.size()];
+        Piece p = preview_.back();
+        preview_.pop_back();
+        board_[c.y][c.x] = p;
+        spawnAnims_.push_back({c.x, c.y, 0});
     }
+}
+
+int Game::refillCount(int base, int empty) const {
+    // FUN_004aa360's near-full-board throttle.
+    int count = base;
+    if (empty <= 8) count -= (count > 2) ? 2 : 1;
+    else if (count > 2 && empty <= 32) count -= 1;
+    return std::clamp(count, 0, kPreviewSize);
+}
+
+void Game::spawnAndRefill() {
+    // The throttle uses the empty count *before* the queue drains.
+    const int count = refillCount(nextNewBalls_, emptyCellCount());
+    spawnFromQueue();
+    fillPreview(count);
 }
 
 std::vector<Cell> Game::findPath(int fx, int fy, int tx, int ty) const {
@@ -484,9 +488,12 @@ void Game::applyFan(const Cell& f) {
         }
         if (lastX < 0) continue; // no room to blow it away
 
-        board_[lastY][lastX] = board_[ballY][ballX];
+        Piece p = board_[ballY][ballX];
+        board_[lastY][lastX] = p;
         board_[ballY][ballX] = Piece{};
-        spawnAnims_.push_back({lastX, lastY, 0});
+        const int dist = std::max(std::abs(lastX - ballX), std::abs(lastY - ballY));
+        fanBlows_.push_back({ballX, ballY, lastX, lastY, p, 0,
+                             std::max(0.12f, 0.06f * float(dist))});
         return; // the original returns after the first successful blow
     }
 }
@@ -526,8 +533,11 @@ bool Game::resolveMatches() {
 
         for (const Match& m : matches) {
             for (const Cell& c : m.cells) {
+                Piece p = board_[c.y][c.x];
                 board_[c.y][c.x] = Piece{};
-                addExplosion(c.x, c.y);
+                // Normal clears shrink and sparkle; only dynamite uses the
+                // 14-frame fireball explosion (verified against the oracle).
+                dissolves_.push_back({c.x, c.y, p, 0});
             }
         }
 
@@ -561,7 +571,11 @@ bool Game::resolveMatches() {
     }
 
     if (any) {
-        score_ += combo_ * sumBase;
+        const int gained = combo_ * sumBase;
+        score_ += gained;
+        scorePopups_.push_back({lastMoveToX_ >= 0 ? lastMoveToX_ : 4,
+                                lastMoveToY_ >= 0 ? lastMoveToY_ : 4,
+                                gained, 0});
         events_.push_back(Event::Clear);
         if (level_.timeBased) {
             timeLeft_ += rowTimeBonus(totalBalls);
@@ -576,7 +590,7 @@ bool Game::resolveMatches() {
 
 bool Game::move(int fx, int fy, int tx, int ty) {
     const std::vector<Cell> path = findPath(fx, fy, tx, ty);
-    if (gameOver_ || path.size() < 2) {
+    if (gameOver_ || pendingMove_ || moveAnim_.active || path.size() < 2) {
         events_.push_back(Event::Invalid);
         return false;
     }
@@ -608,34 +622,46 @@ bool Game::move(int fx, int fy, int tx, int ty) {
     moveAnim_ = MoveAnim{};
     moveAnim_.active = true;
     moveAnim_.t = 0;
-    moveAnim_.duration = std::max(0.12f, 0.065f * float(path.size() - 1));
+    // Measured from the live 1.81 oracle: a six-cell path takes about 0.6 s,
+    // i.e. ~0.10 s per cell.  The old 0.065 s/cell was roughly 1.5x too fast.
+    moveAnim_.duration = std::max(0.12f, 0.10f * float(path.size() - 1));
     moveAnim_.fx = fx;
     moveAnim_.fy = fy;
     moveAnim_.tx = tx;
     moveAnim_.ty = ty;
+    lastMoveToX_ = tx;
+    lastMoveToY_ = ty;
     moveAnim_.piece = p;
     moveAnim_.path = path;
     moves_ += 1;
     events_.push_back(Event::Move);
-
-    if (resolveMatches()) {
-        // The original re-fills the board if a clear (or a dynamite chain)
-        // emptied it completely.
-        bool empty = true;
-        for (int y = 0; y < N && empty; ++y)
-            for (int x = 0; x < N; ++x)
-                if (!board_[y][x].empty()) { empty = false; break; }
-        if (empty) spawn(nextNewBalls_);
-        return true;
-    }
-
-    advanceSchedule();
-    spawn(nextNewBalls_);
-    if (boardFull()) {
-        gameOver_ = true;
-        events_.push_back(Event::GameOver);
-    }
+    pendingMove_ = true;
     return true;
+}
+
+void Game::finishMove() {
+    if (!pendingMove_) return;
+    pendingMove_ = false;
+
+    // The schedule advances on every completed move, including clears
+    // (0x49e0f7 and 0x49e195 in the original).
+    const bool cleared = resolveMatches();
+    advanceSchedule();
+
+    if (!cleared) {
+        spawnAndRefill();
+        if (boardFull()) {
+            gameOver_ = true;
+            events_.push_back(Event::GameOver);
+        }
+        return;
+    }
+
+    // A clear normally injects nothing, but an empty board is refilled through
+    // the same queue path (FUN_004aa158 state 0 -> FUN_004aa360).
+    if (emptyCellCount() == N * N) {
+        spawnAndRefill();
+    }
 }
 
 bool Game::undo() {
@@ -657,8 +683,13 @@ bool Game::undo() {
     timeAccum_ = s.timeAccum;
     gameOver_ = s.gameOver;
     explosions_.clear();
+    dissolves_.clear();
+    scorePopups_.clear();
+    fanBlows_.clear();
     spawnAnims_.clear();
     moveAnim_ = MoveAnim{};
+    pendingMove_ = false;
+    lastMoveToX_ = lastMoveToY_ = -1;
     return true;
 }
 
@@ -690,15 +721,30 @@ void Game::tick(float dt) {
 void Game::updateAnimations(float dt) {
     if (moveAnim_.active) {
         moveAnim_.t += dt;
-        if (moveAnim_.t >= moveAnim_.duration) moveAnim_.active = false;
+        if (moveAnim_.t >= moveAnim_.duration) {
+            moveAnim_.active = false;
+            finishMove();
+        }
     }
     for (auto& e : explosions_) e.t += dt;
     explosions_.erase(std::remove_if(explosions_.begin(), explosions_.end(),
-                                     [](const Explosion& e) { return e.t >= 0.45f; }),
+                                     [](const Explosion& e) { return e.t >= 0.64f; }),
                       explosions_.end());
+    for (auto& d : dissolves_) d.t += dt;
+    dissolves_.erase(std::remove_if(dissolves_.begin(), dissolves_.end(),
+                                    [](const Dissolve& d) { return d.t >= 0.65f; }),
+                     dissolves_.end());
+    for (auto& p : scorePopups_) p.t += dt;
+    scorePopups_.erase(std::remove_if(scorePopups_.begin(), scorePopups_.end(),
+                                      [](const ScorePopup& p) { return p.t >= 0.80f; }),
+                       scorePopups_.end());
+    for (auto& b : fanBlows_) b.t += dt;
+    fanBlows_.erase(std::remove_if(fanBlows_.begin(), fanBlows_.end(),
+                                   [](const FanBlow& b) { return b.t >= b.duration; }),
+                    fanBlows_.end());
     for (auto& s : spawnAnims_) s.t += dt;
     spawnAnims_.erase(std::remove_if(spawnAnims_.begin(), spawnAnims_.end(),
-                                     [](const SpawnAnim& s) { return s.t >= 0.22f; }),
+                                     [](const SpawnAnim& s) { return s.t >= 0.73f; }),
                       spawnAnims_.end());
 }
 

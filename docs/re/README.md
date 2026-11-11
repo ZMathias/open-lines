@@ -35,6 +35,8 @@ the executable has no exported symbols.
 6. [Spawning, probabilities, and the schedule](05-spawning.md)
 7. [UI composition and audio](06-ui-and-audio.md)
 8. [Open questions and verification backlog](07-open-questions.md)
+9. [Live oracle: verified 1.81 behaviour](08-live-oracle.md)
+10. [Session handoff and recovery](09-session-handoff.md)
 
 ## Ghidra naming convention
 

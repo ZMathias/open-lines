@@ -121,7 +121,7 @@ LevelData builtin(int handle) {
         break;
     case 3: // Difficult
         d.regularColors = 8; d.startBalls = 17;
-        d.startNewBallsPerMove = d.currentNewBallsPerMove = d.nextMoveNewBalls = 5;
+        d.startNewBallsPerMove = d.currentNewBallsPerMove = d.nextMoveNewBalls = 4;
         d.jokerProb = 3; d.twoColorProb = 2; d.bucketProb = 1; d.dynamiteProb = 1;
         d.multiplicatorProb = 1; d.propellerProb = 4;
         d.increaseNMoves = 25; d.stepsBallInc = 17; d.nextStepsBallInc = 25;

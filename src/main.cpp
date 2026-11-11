@@ -16,29 +16,147 @@
 #include <random>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
 
 constexpr int LW = 578;
 constexpr int LH = 404;
+constexpr int MW = 650; // original TMainForm client size
+constexpr int MH = 490;
+constexpr int MENU_BAR_H = 22;
 
 enum class Screen {
     Menu,
-    ModeSelect,
     Playing,
     Paused,
     GameOver,
     Settings,
     Highscores,
+    Statistics,
     Help
 };
+
+// A small, data-driven menu tree. The captions and grouping are transcribed
+// from the original TMainForm DFM; promotional/trial/registration items are
+// intentionally omitted because the port is DRM-free.
+struct MenuEntry {
+    std::string label;
+    int id = 0;
+    std::vector<MenuEntry> children;
+    bool enabled = true;
+
+    MenuEntry(std::string text, int action,
+              std::vector<MenuEntry> submenu = {}, bool isEnabled = true)
+        : label(std::move(text)), id(action),
+          children(std::move(submenu)), enabled(isEnabled) {}
+};
+
+struct MenuHit {
+    SDL_FRect rect{};
+    std::vector<int> path;
+    const MenuEntry* entry = nullptr;
+    int depth = 0;
+};
+
+struct MenuLayout {
+    std::vector<MenuHit> hits;
+    std::vector<SDL_FRect> panels;
+};
+
+int modeForMenuIndex(int index) {
+    // Kids, Easy, Regular, Classic, Difficult, Pro, Custom, TimeBased.
+    // Classic maps to the shipped Regular Light Edition level.
+    static const int modes[8] = {0, 1, 2, 5, 3, 4, 6, 7};
+    return modes[std::clamp(index, 0, 7)];
+}
+
+const std::vector<MenuEntry>& mainMenuModel() {
+    static const std::vector<MenuEntry> model = {
+        {"&Game", 0, {
+            {"&New Game\tCtrl+N", 1000},
+            {"Highscores", 1001},
+            {"&Reset Highscores", 1002},
+            {"-", 0},
+            {"See Statistics", 1003},
+            {"-", 0},
+            {"&Resume last Game on Startup", 1004},
+            {"Show &Hints During Game", 1005},
+            {"-", 0},
+            {"&Quit\tCtrl+Q", 1006},
+        }},
+        {"&Game Mode", 0, {
+            {"Kids", 1100},
+            {"Easy", 1101},
+            {"Regular", 1102},
+            {"Regular Lite Edition", 1103},
+            {"Difficult", 1104},
+            {"Pro", 1105},
+            {"-", 0},
+            {"Custom", 1106},
+            {"Time Based", 1107},
+            {"-", 0},
+            {"Adjust Custom Game Mode", 1120},
+        }},
+        {"Graphics Settings", 0, {
+            {"Graphics Size", 0, {
+                {"Small", 1300},
+                {"Medium", 1301},
+                {"Big", 1302},
+            }},
+            {"Style", 0, {
+                {"Blue Star", 1310},
+            }},
+        }},
+        {"Sound Volume", 0, {
+            {"Music", 0, {
+                {"Off", 1400}, {"10%", 1401}, {"20%", 1402}, {"30%", 1403},
+                {"40%", 1404}, {"50%", 1405}, {"60%", 1406}, {"70%", 1407},
+                {"80%", 1408}, {"90%", 1409}, {"Full", 1410},
+            }},
+            {"Special FX", 0, {
+                {"Off", 1500}, {"10%", 1501}, {"20%", 1502}, {"30%", 1503},
+                {"40%", 1504}, {"50%", 1505}, {"60%", 1506}, {"70%", 1507},
+                {"80%", 1508}, {"90%", 1509}, {"Full", 1510},
+            }},
+        }},
+        {"&More Games", 0, {
+            {"3D Morris", 1700},
+            {"Gemsweeper", 1701},
+        }},
+        {"&Help", 0, {
+            {"How To Play", 1600},
+            {"Strategy Hints", 1601},
+            {"Detailed Game Rules", 1602},
+            {"-", 0},
+            {"&About Arcade Lines", 1603},
+        }},
+    };
+    return model;
+}
+
+std::string menuDisplayLabel(const std::string& label) {
+    std::string out;
+    for (char c : label) {
+        if (c == '\t') break;
+        if (c == '&') continue;
+        out.push_back(c);
+    }
+    return out;
+}
+
+std::string menuShortcut(const std::string& label) {
+    const size_t tab = label.find('\t');
+    return tab == std::string::npos ? std::string() : label.substr(tab + 1);
+}
 
 struct UIButton {
     SDL_FRect rect{};
     std::string label;
     int id = 0;
     int size = 14;
+    bool visible = true;
 };
 
 struct UISlider {
@@ -96,6 +214,8 @@ public:
     int rulesTest();
     void setPathDemo(bool v) { pathDemo_ = v; }
     void setMoveDemo(bool v) { moveDemo_ = v; }
+    void setMenuPath(const std::vector<int>& path) { menuPath_ = path; }
+    void activateMenuForTest(int id) { activateMenu(id); }
 
 private:
     bool loadFonts();
@@ -118,7 +238,19 @@ private:
     void drawBackground();
     void drawPanel(float x, float y, float w, float h);
     void drawMenu();
-    void drawModeSelect();
+    void drawMenuBar();
+    void drawMenuLabel(const std::string& label, float x, float y, int size, SDL_Color color);
+    void drawStatistics();
+    MenuLayout buildMenuLayout();
+    void layoutMenuBar();
+    void handleMenuMotion(float mx, float my);
+    bool handleMenuClick(float mx, float my);
+    void activateMenu(int id);
+    void closeMenus();
+    bool menuChecked(int id) const;
+    void applyWindowSize();
+    void refreshDisplayMetrics();
+    void setGraphicsSize(int set);
     void drawGame();
     void drawPaused();
     void drawGameOver();
@@ -129,6 +261,7 @@ private:
     void drawButton(const UIButton& b);
     void drawSliders();
     void drawPiece(const Piece& p, float x, float y, float scale);
+    void drawDissolveSparkle(float cx, float cy, float u);
     void drawMovePath(const std::vector<Cell>& path);
     void drawCellHighlight(int x, int y, SDL_Color color, bool fill);
     void drawBoardPiece(int x, int y, const Piece& p);
@@ -136,7 +269,10 @@ private:
     void drawText(const std::string& text, float x, float y, int size, SDL_Color color, int align = 0);
     void drawTextShadow(const std::string& text, float x, float y, int size, SDL_Color color, int align = 0);
     void drawBitmapText(const std::string& text, float x, float y, float scale, SDL_Color color);
+    void drawBitmapTextOutlined(const std::string& text, float x, float y, float scale,
+                                SDL_Color fill, SDL_Color outline);
     float bitmapWidth(const std::string& text, float scale);
+    float bitmapHeight(const std::string& text, float scale);
     float textWidth(const std::string& text, int size);
     SDL_Texture* textTexture(const std::string& text, int size, SDL_Color color);
     std::string pieceName(const Piece& p) const;
@@ -175,7 +311,18 @@ private:
     Screen screen_ = Screen::Menu;
     Screen returnScreen_ = Screen::Menu;
     Screen settingsReturn_ = Screen::Menu;
+    Screen lastScreen_ = Screen::Menu;
     int selectedLevel_ = 2;
+    int helpPage_ = 0;
+    std::vector<int> menuPath_;
+    std::vector<SDL_FRect> menuTopRects_;
+    int maxDisplayW_ = 0;
+    int maxDisplayH_ = 0;
+    SDL_DisplayID displayID_ = 0;
+    float displayScale_ = 1.0f;
+    int preferredSet_ = 0;
+    bool autosave_ = false;
+    bool showHints_ = false;
     int selectedX_ = -1;
     int selectedY_ = -1;
     int dragSourceX_ = -1;
@@ -195,8 +342,8 @@ private:
     std::string prefPath_;
     std::string statusMessage_;
 
-    float musicVolume_ = 0.55f;
-    float sfxVolume_ = 0.85f;
+    float musicVolume_ = 0.40f;
+    float sfxVolume_ = 0.70f;
     bool musicOn_ = true;
     bool sfxOn_ = true;
     bool fullscreen_ = false;
@@ -238,44 +385,18 @@ bool App::init(const std::string& cliData, bool fullscreen, bool mute) {
     levels_ = loadLevels(dataDir_);
 
     // Work out the usable display area first so the skin loader can pick set3,
-    // set2, or set1 before any native-size textures are built.
-    int maxSkinW = 0;
-    int maxSkinH = 0;
-    SDL_Rect displayBounds{0, 0, 0, 0};
-    if (SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &displayBounds) &&
-        displayBounds.w > 0 && displayBounds.h > 0) {
-        maxSkinW = std::max(320, displayBounds.w - 64);
-        maxSkinH = std::max(240, displayBounds.h - 64);
-    }
+    // set2, or set1 before any native-size textures are built.  This uses the
+    // window's current display and its DPI scale, not the primary display.
+    refreshDisplayMetrics();
 
     std::string assetError;
-    assets_.load(renderer_, dataDir_, &assetError, maxSkinW, maxSkinH);
+    assets_.load(renderer_, dataDir_, &assetError, maxDisplayW_, maxDisplayH_, preferredSet_);
     statusMessage_ = assetError;
     if (dataDir_.empty()) {
         statusMessage_ = "Original Arcade Lines data not found. Using placeholder art and built-in mode parameters.";
     }
 
-    // Use the largest integer scale of the native skin that fits the display.
-    // This keeps every pixel square and avoids the blurry letterbox path.
-    {
-        const int skinW = assets_.layout().backgroundW;
-        const int skinH = assets_.layout().backgroundH;
-        const int usableW = maxSkinW > 0 ? maxSkinW : skinW;
-        const int usableH = maxSkinH > 0 ? maxSkinH : skinH;
-        int scale = std::max(1, std::min(usableW / skinW, usableH / skinH));
-        scale = std::min(scale, 2);
-        const int winW = skinW * scale;
-        const int winH = skinH * scale;
-        SDL_SetWindowSize(window_, winW, winH);
-        SDL_SetWindowPosition(window_, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
-        SDL_SetWindowMinimumSize(window_, std::max(skinW, LW), std::max(skinH, LH));
-    }
-
     audio_.init(assets_);
-    if (mute) {
-        musicOn_ = false;
-        sfxOn_ = false;
-    }
 
     fontPath_ = findFont();
     if (!loadFonts()) {
@@ -291,11 +412,22 @@ bool App::init(const std::string& cliData, bool fullscreen, bool mute) {
     loadSettings();
     loadHighscores();
 
-    if (fullscreen) {
-        fullscreen_ = true;
-        SDL_SetWindowFullscreen(window_, true);
+    // The saved graphics size may differ from the automatic choice made before
+    // settings were available, so reload once with the user's preference.
+    if (preferredSet_ != 0 && preferredSet_ != assets_.layout().sizeSet) {
+        audio_.shutdown();
+        assets_.load(renderer_, dataDir_, &assetError, maxDisplayW_, maxDisplayH_, preferredSet_);
+        statusMessage_ = assetError;
+        audio_.init(assets_);
     }
+
+    if (mute) {
+        musicOn_ = false;
+        sfxOn_ = false;
+    }
+    if (fullscreen) fullscreen_ = true;
     applySettings();
+    lastScreen_ = screen_;
 
     if (!levels_.empty()) {
         game_.setSeed(uint32_t(SDL_GetTicks()));
@@ -391,6 +523,9 @@ void App::loadSettings() {
             else if (k == "fullscreen") fullscreen_ = std::stoi(v) != 0;
             else if (k == "colorblind") colorblind_ = std::stoi(v) != 0;
             else if (k == "reduced_motion") reducedMotion_ = std::stoi(v) != 0;
+            else if (k == "graphics_set") preferredSet_ = std::stoi(v);
+            else if (k == "autosave") autosave_ = std::stoi(v) != 0;
+            else if (k == "show_hints") showHints_ = std::stoi(v) != 0;
         } catch (...) {}
     }
 }
@@ -406,12 +541,86 @@ void App::saveSettings() {
     f << "fullscreen=" << (fullscreen_ ? 1 : 0) << "\n";
     f << "colorblind=" << (colorblind_ ? 1 : 0) << "\n";
     f << "reduced_motion=" << (reducedMotion_ ? 1 : 0) << "\n";
+    f << "graphics_set=" << preferredSet_ << "\n";
+    f << "autosave=" << (autosave_ ? 1 : 0) << "\n";
+    f << "show_hints=" << (showHints_ ? 1 : 0) << "\n";
 }
 
 void App::applySettings() {
     audio_.setMusicVolume(musicOn_ ? musicVolume_ : 0.0f);
     audio_.setSfxVolume(sfxOn_ ? sfxVolume_ : 0.0f);
     SDL_SetWindowFullscreen(window_, fullscreen_);
+    applyWindowSize();
+}
+
+void App::refreshDisplayMetrics() {
+    if (!window_) return;
+    displayID_ = SDL_GetDisplayForWindow(window_);
+    if (!displayID_) displayID_ = SDL_GetPrimaryDisplay();
+    displayScale_ = SDL_GetWindowDisplayScale(window_);
+    if (!(displayScale_ > 0.0f)) displayScale_ = 1.0f;
+
+    SDL_Rect bounds{0, 0, 0, 0};
+    if (SDL_GetDisplayUsableBounds(displayID_, &bounds) && bounds.w > 0 && bounds.h > 0) {
+        // Asset selection compares against native skin pixels, so convert the
+        // logical usable area to physical pixels using the window's DPI scale.
+        maxDisplayW_ = std::max(320, int(float(bounds.w) * displayScale_) - 64);
+        maxDisplayH_ = std::max(240, int(float(bounds.h) * displayScale_) - 64);
+    }
+    if (std::getenv("ARCADELINES_DEBUG_DISPLAY")) {
+        std::fprintf(stderr,
+                     "display=%u scale=%.2f usable=%dx%d+%d+%d max=%dx%d\n",
+                     unsigned(displayID_), displayScale_, bounds.w, bounds.h,
+                     bounds.x, bounds.y, maxDisplayW_, maxDisplayH_);
+    }
+}
+
+void App::applyWindowSize() {
+    if (!window_) return;
+    const int w = logicalWidth();
+    const int h = logicalHeight();
+
+    // The original maximises its window and centres the selected skin inside
+    // the client area; it does not resize the window to the skin.  Match that
+    // by filling the usable display and letting computeViewTransform() centre
+    // the logical frame at an integer scale.
+    if (!fullscreen_) {
+        // Use the display the window is actually on.  Using the primary
+        // display here made a window dragged to a secondary monitor jump back
+        // to the primary monitor's size/position.
+        SDL_DisplayID display = SDL_GetDisplayForWindow(window_);
+        if (!display) display = displayID_ ? displayID_ : SDL_GetPrimaryDisplay();
+
+        SDL_Rect bounds{0, 0, 0, 0};
+        if (SDL_GetDisplayUsableBounds(display, &bounds) &&
+            bounds.w > 0 && bounds.h > 0) {
+            SDL_SetWindowSize(window_, bounds.w, bounds.h);
+            SDL_SetWindowPosition(window_, bounds.x, bounds.y);
+        } else {
+            int scale = 1;
+            if (maxDisplayW_ > 0 && maxDisplayH_ > 0) {
+                scale = std::max(1, std::min(maxDisplayW_ / std::max(1, w),
+                                             maxDisplayH_ / std::max(1, h)));
+                scale = std::min(scale, 2);
+            }
+            SDL_SetWindowSize(window_, w * scale, h * scale);
+            SDL_SetWindowPosition(window_, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+        }
+    }
+    SDL_SetWindowMinimumSize(window_, std::min(w, 640), std::min(h, 480));
+}
+
+void App::setGraphicsSize(int set) {
+    set = std::clamp(set, 1, 3);
+    if (preferredSet_ == set && assets_.layout().sizeSet == set) return;
+    preferredSet_ = set;
+    audio_.shutdown();
+    std::string err;
+    assets_.load(renderer_, dataDir_, &err, maxDisplayW_, maxDisplayH_, set);
+    statusMessage_ = err;
+    audio_.init(assets_);
+    applySettings();
+    saveSettings();
 }
 
 void App::loadHighscores() {
@@ -456,8 +665,10 @@ void App::startGame(int index) {
     selectedX_ = selectedY_ = -1;
     gameOverHandled_ = false;
     screen_ = Screen::Playing;
+    closeMenus();
     const std::string title = "Arcade Lines — " + levels_[selectedLevel_].name;
     SDL_SetWindowTitle(window_, title.c_str());
+    applyWindowSize();
 }
 
 void App::handleGameEvents() {
@@ -513,35 +724,31 @@ void App::buildUI() {
     sliders_.clear();
 
     switch (screen_) {
-    case Screen::Menu: {
-        const float x = (LW - 220) / 2;
-        addButton(x, 150, 220, 36, "Play", 100, 20);
-        addButton(x, 196, 220, 36, "Settings", 101, 20);
-        addButton(x, 242, 220, 36, "Highscores", 102, 20);
-        addButton(x, 288, 220, 36, "Help", 103, 20);
-        addButton(x, 334, 220, 36, "Quit", 104, 20);
+    case Screen::Menu:
+        // The original TMainForm uses the native menu bar, not large buttons.
         break;
-    }
-    case Screen::ModeSelect: {
-        for (int i = 0; i < int(levels_.size()) && i < 8; ++i) {
-            const int col = i % 2;
-            const int row = i / 2;
-            addButton(50 + col * 250, 74 + row * 56, 228, 44,
-                      levels_[i].name, 200 + i, 16);
-        }
-        addButton((LW - 120) / 2, 358, 120, 30, "Back", 299, 14);
-        break;
-    }
     case Screen::Playing: {
         // With the original skin the layout sheet supplies the HUD captions
         // and sound/music buttons. Do not paint modern buttons on top of it;
-        // keyboard shortcuts remain available.
+        // the sprites themselves become invisible clickable hotspots.
         if (!assets_.hasOriginalArt()) {
             addButton(10, 264, 132, 26, "Undo", 300, 14);
             addButton(10, 296, 132, 26, "Pause", 301, 14);
             addButton(10, 328, 132, 26, "Menu", 302, 14);
             addButton(10, 360, 62, 26, sfxOn_ ? "SFX On" : "SFX Off", 303, 12);
             addButton(78, 360, 64, 26, musicOn_ ? "Music On" : "Music Off", 304, 12);
+        } else {
+            const AlsLayout& L = assets_.layout();
+            auto addHotspot = [&](const char* name, int x, int y, int id) {
+                Sprite s = assets_.sprite(name);
+                if (!s.valid) return;
+                addButton(float(x), float(y), s.src.w, s.src.h, "", id, 12);
+                buttons_.back().visible = false;
+            };
+            addHotspot(sfxOn_ ? "soundbutton_enabled" : "soundbutton_disabled",
+                       L.soundButtonX, L.soundButtonY, 303);
+            addHotspot(musicOn_ ? "musicbutton_enabled" : "musicbutton_disabled",
+                       L.musicButtonX, L.musicButtonY, 304);
         }
         break;
     }
@@ -564,15 +771,14 @@ void App::buildUI() {
         break;
     }
     case Screen::Settings: {
-        addSlider(180, 150, 220, 14, 601, &musicVolume_);
-        addSlider(180, 194, 220, 14, 602, &sfxVolume_);
-        addButton(189, 232, 200, 30, fullscreen_ ? "Fullscreen: On" : "Fullscreen: Off", 603, 14);
-        addButton(189, 270, 200, 30, colorblind_ ? "Colorblind: On" : "Colorblind: Off", 604, 14);
-        addButton(189, 308, 200, 30, reducedMotion_ ? "Reduced Motion: On" : "Reduced Motion: Off", 605, 14);
+        addButton(189, 150, 200, 30, fullscreen_ ? "Fullscreen: On" : "Fullscreen: Off", 603, 14);
+        addButton(189, 196, 200, 30, colorblind_ ? "Colorblind: On" : "Colorblind: Off", 604, 14);
+        addButton(189, 242, 200, 30, reducedMotion_ ? "Reduced Motion: On" : "Reduced Motion: Off", 605, 14);
         addButton((LW - 120) / 2, 358, 120, 30, "Back", 600, 14);
         break;
     }
     case Screen::Highscores:
+    case Screen::Statistics:
     case Screen::Help:
         addButton((LW - 120) / 2, 358, 120, 30, "Back", 700, 14);
         break;
@@ -580,39 +786,42 @@ void App::buildUI() {
 }
 
 void App::onButton(int id) {
-    if (id == 100) { screen_ = Screen::ModeSelect; return; }
-    if (id == 101) { settingsReturn_ = Screen::Menu; screen_ = Screen::Settings; return; }
-    if (id == 102) { returnScreen_ = Screen::Menu; screen_ = Screen::Highscores; return; }
-    if (id == 103) { returnScreen_ = Screen::Menu; screen_ = Screen::Help; return; }
-    if (id == 104) { running_ = false; return; }
-
-    if (id >= 200 && id < 208) { startGame(id - 200); return; }
-    if (id == 299) { screen_ = Screen::Menu; return; }
-
     if (id == 300) {
         if (game_.undo()) audio_.play("plop_away", 0.55f);
         else audio_.play("error", 0.4f);
         return;
     }
     if (id == 301) { screen_ = Screen::Paused; return; }
-    if (id == 302) { screen_ = Screen::Menu; return; }
-    if (id == 303) { sfxOn_ = !sfxOn_; applySettings(); saveSettings(); return; }
-    if (id == 304) { musicOn_ = !musicOn_; applySettings(); saveSettings(); return; }
+    if (id == 302) { screen_ = Screen::Menu; applyWindowSize(); return; }
+    if (id == 303) {
+        sfxOn_ = !sfxOn_;
+        if (sfxOn_ && sfxVolume_ <= 0.001f) sfxVolume_ = 0.70f;
+        applySettings();
+        saveSettings();
+        return;
+    }
+    if (id == 304) {
+        musicOn_ = !musicOn_;
+        if (musicOn_ && musicVolume_ <= 0.001f) musicVolume_ = 0.40f;
+        applySettings();
+        saveSettings();
+        return;
+    }
 
-    if (id == 400) { screen_ = Screen::Playing; return; }
-    if (id == 401) { settingsReturn_ = Screen::Paused; screen_ = Screen::Settings; return; }
-    if (id == 402) { screen_ = Screen::Menu; return; }
+    if (id == 400) { screen_ = Screen::Playing; applyWindowSize(); return; }
+    if (id == 401) { settingsReturn_ = Screen::Paused; screen_ = Screen::Settings; applyWindowSize(); return; }
+    if (id == 402) { screen_ = Screen::Menu; applyWindowSize(); return; }
 
     if (id == 500) { startGame(selectedLevel_); return; }
-    if (id == 501) { screen_ = Screen::Menu; return; }
-    if (id == 502) { returnScreen_ = Screen::GameOver; screen_ = Screen::Highscores; return; }
+    if (id == 501) { screen_ = Screen::Menu; applyWindowSize(); return; }
+    if (id == 502) { returnScreen_ = Screen::GameOver; screen_ = Screen::Highscores; applyWindowSize(); return; }
 
-    if (id == 600) { screen_ = settingsReturn_; return; }
+    if (id == 600) { screen_ = settingsReturn_; applyWindowSize(); return; }
     if (id == 603) { fullscreen_ = !fullscreen_; applySettings(); saveSettings(); return; }
     if (id == 604) { colorblind_ = !colorblind_; saveSettings(); return; }
     if (id == 605) { reducedMotion_ = !reducedMotion_; saveSettings(); return; }
 
-    if (id == 700) { screen_ = returnScreen_; return; }
+    if (id == 700) { screen_ = returnScreen_; applyWindowSize(); return; }
 }
 
 bool App::cellAt(float mx, float my, int& cx, int& cy) const {
@@ -670,6 +879,10 @@ void App::handleSlider(float mx, float my) {
 }
 
 void App::handleClick(float mx, float my) {
+    if (screen_ == Screen::Menu) {
+        handleMenuClick(mx, my);
+        return;
+    }
     for (const UIButton& b : buttons_) {
         if (pointInRect(mx, my, b.rect)) {
             onButton(b.id);
@@ -684,6 +897,13 @@ void App::handleClick(float mx, float my) {
 }
 
 void App::drawBackground() {
+    if (screen_ == Screen::Menu || screen_ == Screen::Settings ||
+        screen_ == Screen::Highscores || screen_ == Screen::Statistics ||
+        screen_ == Screen::Help) {
+        SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
+        SDL_RenderClear(renderer_);
+        return;
+    }
     SDL_SetRenderDrawColor(renderer_, 12, 16, 24, 255);
     SDL_RenderClear(renderer_);
     if (assets_.background()) {
@@ -804,6 +1024,34 @@ float App::bitmapWidth(const std::string& text, float scale) {
     return w;
 }
 
+float App::bitmapHeight(const std::string& text, float scale) {
+    if (!assets_.fontAtlas() || assets_.layout().fontChars.empty()) {
+        return 18 * scale;
+    }
+    float h = 0;
+    for (char c : text) {
+        auto it = assets_.layout().fontChars.find(c);
+        if (it != assets_.layout().fontChars.end()) h = std::max(h, it->second.h * scale);
+    }
+    return h > 0 ? h : 18 * scale;
+}
+
+// The original score/time digits are bright blue with a thick white outline.
+// The font atlas is a white glyph mask, so the outline is the same glyph drawn
+// at eight small offsets behind a blue fill.
+void App::drawBitmapTextOutlined(const std::string& text, float x, float y, float scale,
+                                 SDL_Color fill, SDL_Color outline) {
+    const float o = std::max(1.0f, bitmapHeight(text, scale) / 45.0f);
+    static const float offs[8][2] = {
+        {-1, 0}, {1, 0}, {0, -1}, {0, 1},
+        {-1, -1}, {1, -1}, {-1, 1}, {1, 1},
+    };
+    for (const auto& d : offs) {
+        drawBitmapText(text, x + d[0] * o, y + d[1] * o, scale, outline);
+    }
+    drawBitmapText(text, x, y, scale, fill);
+}
+
 std::string App::pieceName(const Piece& p) const {
     // Original colour order: 0 black, 1 blue, 2 red, 3 white, 4 yellow,
     // 5 green, 6 orange, 7 lblue, 8 purple.
@@ -829,7 +1077,9 @@ std::string App::pieceName(const Piece& p) const {
     case PieceKind::Hourglass: return "hourglass";
     case PieceKind::Magnet: return "magnet";
     case PieceKind::Fan: {
-        const int frame = reducedMotion_ ? 0 : int(animTime_ * 8.0f) % 5;
+        // The engine advances bitmap animations at the same ~45.6 ms/step as
+        // the 16-step plop (measured 0.73 s); 5 propeller frames = 0.228 s.
+        const int frame = reducedMotion_ ? 0 : int(animTime_ / 0.0456f) % 5;
         return "propeller" + std::to_string(frame);
     }
     default: return {};
@@ -860,6 +1110,40 @@ void App::drawPiece(const Piece& p, float x, float y, float scale) {
         std::string letter = p.kind == PieceKind::TwoColor ? "2" : letters[std::clamp(p.color, 0, 8)];
         drawTextShadow(letter, x + cell * 0.5f, y + cell * 0.22f, 14, SDL_Color{255, 255, 255, 255}, 1);
     }
+}
+
+void App::drawDissolveSparkle(float cx, float cy, float u) {
+    SDL_Texture* tex = assets_.glitzernTexture();
+    if (!tex) return;
+    const AlsLayout& L = assets_.layout();
+    const Texture& gt = assets_.glitzernTextureSize();
+
+    // .als set3_sfx0part1/part2: glitzern2 starts at 23.1% and grows to 100%
+    // over 12 steps, then shrinks back to 23.1% while rotating 0->83->166°.
+    float scale = 1.0f;
+    float rot = 0.0f;
+    if (u < 0.5f) {
+        const float v = u / 0.5f;
+        scale = 0.231f + 0.769f * v;
+        rot = 83.0f * v;
+    } else {
+        const float v = (u - 0.5f) / 0.5f;
+        scale = 1.0f - 0.769f * v;
+        rot = 83.0f + 83.0f * v;
+    }
+    const float alpha = u < 0.8f ? 1.0f : std::clamp((1.0f - u) / 0.2f, 0.0f, 1.0f);
+
+    // The sparkle sits at the lower-right edge of the dissolving ball.
+    cx += float(L.cell) * 0.16f;
+    cy += float(L.cell) * 0.16f;
+
+    const float w = float(L.cell) * 0.625f * scale;
+    const float h = w * float(std::max(1, gt.h)) / float(std::max(1, gt.w));
+    SDL_FRect dst{cx - w * 0.5f, cy - h * 0.5f, w, h};
+    SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_ADD);
+    SDL_SetTextureAlphaMod(tex, Uint8(alpha * 255.0f));
+    SDL_RenderTextureRotated(renderer_, tex, nullptr, &dst, rot, nullptr, SDL_FLIP_NONE);
+    SDL_SetTextureAlphaMod(tex, 255);
 }
 
 void App::drawMovePath(const std::vector<Cell>& path) {
@@ -948,8 +1232,10 @@ void App::drawBoardPiece(int x, int y, const Piece& p) {
     if (!reducedMotion_) {
         for (const SpawnAnim& s : game_.spawnAnims()) {
             if (s.x == x && s.y == y) {
-                const float t = std::min(1.0f, s.t / 0.22f);
-                scale = 0.55f + 0.45f * t;
+                // .als plopping_up: 16 steps, scale 0.10 -> 1.00, measured at
+                // ~0.73 s in the live oracle (new balls start tiny and grow).
+                const float t = std::min(1.0f, s.t / 0.73f);
+                scale = 0.10f + 0.90f * t;
                 break;
             }
         }
@@ -959,7 +1245,6 @@ void App::drawBoardPiece(int x, int y, const Piece& p) {
 
 void App::drawHud() {
     const AlsLayout& L = assets_.layout();
-    const float k = float(L.backgroundW) / 1273.0f;
 
     // The original background already contains the labels and boxes. Only add
     // labels when the placeholder theme is in use.
@@ -971,12 +1256,14 @@ void App::drawHud() {
         }
     } else {
         // The original draws cropped caption sprites from the layout sheet,
-        // not text. The sheet is always the full set3 sheet; the set1/set2
-        // captions are scaled by the same factor as their background.
+        // not text.  The .als already stores per-set sprite rectangles at the
+        // right native size (set2 is ~0.72x set3, set1 ~0.45x), so these are
+        // blitted 1:1 over the scaled background.  Scaling them again by
+        // backgroundW/1273 made every set1/set2 caption and button too small.
         auto drawCaption = [&](const char* name, int x, int y) {
             Sprite s = assets_.sprite(name);
             if (!s.valid || !assets_.sheet()) return;
-            SDL_FRect dst{float(x), float(y), s.src.w * k, s.src.h * k};
+            SDL_FRect dst{float(x), float(y), s.src.w, s.src.h};
             SDL_RenderTexture(renderer_, assets_.sheet(), &s.src, &dst);
         };
         // The "2000" caption variants belong to the separate 2000 edition,
@@ -995,11 +1282,19 @@ void App::drawHud() {
                     L.musicButtonX, L.musicButtonY);
     }
 
+    // The original does not zero-pad the score: a three-point move shows "3",
+    // not "000003" (verified against the live 1.81 oracle).
     char scoreBuf[32];
-    std::snprintf(scoreBuf, sizeof(scoreBuf), "%06d", game_.score());
-    const float scoreScale = 1.0f;
-    drawBitmapText(scoreBuf, float(L.scoreX) - bitmapWidth(scoreBuf, scoreScale) * 0.5f,
-                   float(L.scoreY), scoreScale, SDL_Color{255, 255, 255, 255});
+    std::snprintf(scoreBuf, sizeof(scoreBuf), "%d", game_.score());
+    // The original renders the HUD digits at about 80% of the font atlas cell
+    // (set3 glyph cell is 50px; the visible outlined digit is ~42px).
+    const float scoreScale = 0.92f;
+    // .als scorey is the vertical centre of the number, not its top edge
+    // (original "3" spans y=290..330 around scorey=310 at big size).
+    drawBitmapTextOutlined(scoreBuf, float(L.scoreX) - bitmapWidth(scoreBuf, scoreScale) * 0.5f,
+                           float(L.scoreY) - bitmapHeight(scoreBuf, scoreScale) * 0.5f,
+                           scoreScale, SDL_Color{30, 120, 245, 255},
+                           SDL_Color{255, 255, 255, 255});
 
     if (game_.combo() > 1) {
         const std::string combo = "x" + std::to_string(game_.combo());
@@ -1018,23 +1313,30 @@ void App::drawHud() {
                 bw.sheet = SpriteSheet::Background;
             }
             SDL_FRect dst{float(L.timeBewellX), float(L.timeBewellY),
-                          bw.src.w * k, bw.src.h * k};
+                          bw.src.w, bw.src.h};
             SDL_RenderTexture(renderer_, assets_.sheet(), &bw.src, &dst);
         }
         const int t = std::max(0, game_.timeLeft());
         char buf[32];
         std::snprintf(buf, sizeof(buf), "%d:%02d", t / 60, t % 60);
-        const SDL_Color c = t <= 10 ? SDL_Color{255, 90, 80, 255} : SDL_Color{255, 255, 255, 255};
-        drawBitmapText(buf, float(L.timeX) - bitmapWidth(buf, 1.0f) * 0.5f,
-                       float(L.timeY), 1.0f, c);
+        const SDL_Color c = t <= 10 ? SDL_Color{235, 60, 50, 255} : SDL_Color{30, 120, 245, 255};
+        drawBitmapTextOutlined(buf, float(L.timeX) - bitmapWidth(buf, 0.92f) * 0.5f,
+                               float(L.timeY) - bitmapHeight(buf, 0.92f) * 0.5f,
+                               0.92f, c, SDL_Color{255, 255, 255, 255});
     }
 
-    // Preview column.
+    // Preview column.  The preview *is* the factory queue: its length is the
+    // number of balls that will be injected on the next clean move.  The
+    // original draws the whole queue, capped by the skin's max_preview_size
+    // (8 in all shipped skins).  There is no +1 lookahead.
     const auto& preview = game_.preview();
-    const int shownPreview = std::min({int(preview.size()), L.maxPreview, L.maxPreviewShown});
+    const int shownPreview = std::min(int(preview.size()), L.maxPreview);
     for (int i = 0; i < shownPreview; ++i) {
-        const float px = float(L.previewX);
-        const float py = float(L.previewY + i * (L.cell + L.previewGap));
+        // Both .als previewx and previewy are the centre of the first ball,
+        // not its top-left corner.  The original centres are 195, 286, 377, …
+        // at big size; drawing at previewY put every ball 40px too low.
+        const float px = float(L.previewX - L.cell / 2);
+        const float py = float(L.previewY - L.cell / 2 + i * (L.cell + L.previewGap));
         drawPiece(preview[i], px, py, 1.0f);
     }
 }
@@ -1079,6 +1381,11 @@ void App::drawGame() {
             const Piece& p = game_.at(x, y);
             if (p.empty()) continue;
             if (game_.moveAnim().active && game_.moveAnim().tx == x && game_.moveAnim().ty == y) continue;
+            bool blown = false;
+            for (const FanBlow& b : game_.fanBlows()) {
+                if (b.toX == x && b.toY == y) { blown = true; break; }
+            }
+            if (blown) continue;
             drawBoardPiece(x, y, p);
         }
     }
@@ -1107,11 +1414,49 @@ void App::drawGame() {
         }
     }
 
+    // Balls blown by a fan slide to the far end of their line.  The board
+    // already contains the destination piece, so it is skipped above and drawn
+    // here at the interpolated position.
+    for (const FanBlow& b : game_.fanBlows()) {
+        const float u = std::clamp(b.t / std::max(0.001f, b.duration), 0.0f, 1.0f);
+        const float e = 1.0f - (1.0f - u) * (1.0f - u);
+        const float cx = float(b.fromX) + float(b.toX - b.fromX) * e;
+        const float cy = float(b.fromY) + float(b.toY - b.fromY) * e;
+        drawPiece(b.piece, float(L.boardX) + cx * L.cell,
+                  float(L.boardY) + cy * L.cell, 1.0f);
+    }
+
+    // Normal-ball dissolve: the ball shrinks while the original additive
+    // glitzern2 sparkle grows and rotates.  Fireball frames are for dynamite.
+    for (const Dissolve& d : game_.dissolves()) {
+        const float u = std::clamp(d.t / 0.65f, 0.0f, 1.0f);
+        const float px = float(L.boardX + d.x * L.cell);
+        const float py = float(L.boardY + d.y * L.cell);
+        drawPiece(d.piece, px, py, 1.0f - u);
+        drawDissolveSparkle(float(L.boardX + d.x * L.cell) + L.cell * 0.5f,
+                            float(L.boardY + d.y * L.cell) + L.cell * 0.5f, u);
+    }
+
+    // Score gained by the move, shown over the destination cell like the
+    // original's blue/white bitmap digits.
+    for (const ScorePopup& p : game_.scorePopups()) {
+        const float u = std::clamp(p.t / 0.80f, 0.0f, 1.0f);
+        const float alpha = u < 0.7f ? 1.0f : std::clamp((1.0f - u) / 0.3f, 0.0f, 1.0f);
+        const std::string text = std::to_string(p.points);
+        const float w = bitmapWidth(text, 0.92f);
+        const float h = bitmapHeight(text, 0.92f);
+        const float cx = float(L.boardX + p.x * L.cell) + L.cell * 0.5f;
+        const float cy = float(L.boardY + p.y * L.cell) + L.cell * 0.5f;
+        drawBitmapTextOutlined(text, cx - w * 0.5f, cy - h * 0.5f, 0.92f,
+                               SDL_Color{30, 120, 245, Uint8(alpha * 255.0f)},
+                               SDL_Color{255, 255, 255, Uint8(alpha * 255.0f)});
+    }
+
     // Explosions.
     if (!game_.explosions().empty()) {
         SDL_SetTextureBlendMode(assets_.ballAtlas(), SDL_BLENDMODE_ADD);
         for (const Explosion& e : game_.explosions()) {
-            const int frame = std::clamp(int(e.t / 0.45f * 14.0f), 0, 13);
+            const int frame = std::clamp(int(e.t / 0.64f * 14.0f), 0, 13);
             Sprite s = assets_.sprite("explosion" + std::to_string(frame));
             if (!s.valid || !assets_.textureFor(s)) continue;
             SDL_FRect dst{float(L.boardX + e.x * L.cell), float(L.boardY + e.y * L.cell),
@@ -1142,41 +1487,380 @@ void App::drawGame() {
     }
 }
 
-void App::drawMenu() {
-    SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 220);
-    SDL_FRect overlay{0, 0, float(LW), float(LH)};
-    SDL_RenderFillRect(renderer_, &overlay);
-    drawPanel(140, 26, 300, 364);
-
-    drawTextShadow("ARCADE LINES", LW / 2.0f, 54, 40, SDL_Color{235, 245, 255, 255}, 1);
-    drawText("Open Source Port", LW / 2.0f, 108, 16, SDL_Color{150, 200, 240, 255}, 1);
-    drawText("A faithful reimplementation of the 2004 classic", LW / 2.0f, 128, 12,
-             SDL_Color{190, 205, 225, 230}, 1);
-
-    if (!statusMessage_.empty()) {
-        drawText(statusMessage_, LW / 2.0f, 380, 10, SDL_Color{255, 210, 120, 230}, 1);
+void App::layoutMenuBar() {
+    menuTopRects_.clear();
+    const auto& model = mainMenuModel();
+    float x = 6.0f;
+    for (const MenuEntry& e : model) {
+        const float w = textWidth(menuDisplayLabel(e.label), 12) + 18.0f;
+        menuTopRects_.push_back(SDL_FRect{x, 0, w, float(MENU_BAR_H)});
+        x += w;
     }
 }
 
-void App::drawModeSelect() {
-    SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 220);
+MenuLayout App::buildMenuLayout() {
+    MenuLayout out;
+    if (menuPath_.empty()) return out;
+    layoutMenuBar();
+    if (menuTopRects_.empty()) return out;
+
+    const int top = std::clamp(menuPath_[0], 0, int(menuTopRects_.size()) - 1);
+    const auto& model = mainMenuModel();
+    const std::vector<MenuEntry>* items = &model[top].children;
+    std::vector<int> prefix = {top};
+    float x = menuTopRects_[top].x;
+    float y = float(MENU_BAR_H);
+
+    for (int depth = 0;; ++depth) {
+        float w = 120.0f;
+        for (const MenuEntry& e : *items) {
+            if (e.label == "-") continue;
+            float iw = textWidth(menuDisplayLabel(e.label), 12) + 50.0f;
+            const std::string shortcut = menuShortcut(e.label);
+            if (!shortcut.empty()) iw += textWidth(shortcut, 12) + 22.0f;
+            if (!e.children.empty()) iw += 18.0f;
+            w = std::max(w, iw);
+        }
+        const float h = float(items->size()) * 22.0f + 6.0f;
+        if (x + w > float(MW) - 2.0f) x = std::max(2.0f, float(MW) - w - 2.0f);
+        if (y + h > float(MH) - 2.0f) y = std::max(float(MENU_BAR_H), float(MH) - h - 2.0f);
+        out.panels.push_back(SDL_FRect{x, y, w, h});
+
+        for (int i = 0; i < int(items->size()); ++i) {
+            MenuHit hit;
+            hit.rect = SDL_FRect{x + 3.0f, y + 3.0f + float(i) * 22.0f, w - 6.0f, 22.0f};
+            hit.path = prefix;
+            hit.path.push_back(i);
+            hit.entry = &(*items)[i];
+            hit.depth = depth;
+            out.hits.push_back(hit);
+        }
+
+        if (depth + 1 >= int(menuPath_.size())) break;
+        const int sel = menuPath_[depth + 1];
+        if (sel < 0 || sel >= int(items->size())) break;
+        const MenuEntry& parent = (*items)[sel];
+        if (parent.children.empty()) break;
+
+        SDL_FRect parentRect{};
+        for (const MenuHit& hit : out.hits) {
+            if (hit.depth == depth && hit.path.back() == sel) { parentRect = hit.rect; break; }
+        }
+        x = x + w - 4.0f;
+        y = parentRect.y - 2.0f;
+        items = &parent.children;
+        prefix.push_back(sel);
+    }
+    return out;
+}
+
+void App::drawMenuLabel(const std::string& label, float x, float y, int size, SDL_Color color) {
+    std::string display;
+    int accel = -1;
+    bool wantAccel = false;
+    for (char c : label) {
+        if (c == '\t') break;
+        if (c == '&' && !wantAccel) { wantAccel = true; continue; }
+        if (wantAccel) { accel = int(display.size()); wantAccel = false; }
+        display.push_back(c);
+    }
+    drawText(display, x, y, size, color);
+    if (accel >= 0 && accel < int(display.size())) {
+        const float px = textWidth(display.substr(0, size_t(accel)), size);
+        const float cw = textWidth(display.substr(size_t(accel), 1), size);
+        SDL_SetRenderDrawColor(renderer_, color.r, color.g, color.b, color.a);
+        SDL_RenderLine(renderer_, x + px, y + float(size) + 1.0f,
+                       x + px + cw, y + float(size) + 1.0f);
+    }
+}
+
+bool App::menuChecked(int id) const {
+    if (id >= 1100 && id <= 1107) return selectedLevel_ == modeForMenuIndex(id - 1100);
+    if (id == 1300) return assets_.layout().sizeSet == 1;
+    if (id == 1301) return assets_.layout().sizeSet == 2;
+    if (id == 1302) return assets_.layout().sizeSet == 3;
+    if (id >= 1400 && id <= 1410) {
+        const int p = id == 1410 ? 100 : (id - 1400) * 10;
+        if (p == 0) return !musicOn_ || musicVolume_ <= 0.001f;
+        return musicOn_ && int(musicVolume_ * 100.0f + 0.5f) == p;
+    }
+    if (id >= 1500 && id <= 1510) {
+        const int p = id == 1510 ? 100 : (id - 1500) * 10;
+        if (p == 0) return !sfxOn_ || sfxVolume_ <= 0.001f;
+        return sfxOn_ && int(sfxVolume_ * 100.0f + 0.5f) == p;
+    }
+    if (id == 1004) return autosave_;
+    if (id == 1005) return showHints_;
+    if (id == 1310) return true;
+    return false;
+}
+
+void App::drawMenuBar() {
+    layoutMenuBar();
+    SDL_SetRenderDrawColor(renderer_, 212, 208, 200, 255);
+    SDL_FRect bar{0, 0, float(MW), float(MENU_BAR_H)};
+    SDL_RenderFillRect(renderer_, &bar);
+    SDL_SetRenderDrawColor(renderer_, 128, 128, 128, 255);
+    SDL_RenderLine(renderer_, 0, float(MENU_BAR_H - 1), float(MW), float(MENU_BAR_H - 1));
+
+    const auto& model = mainMenuModel();
+    for (int i = 0; i < int(model.size()) && i < int(menuTopRects_.size()); ++i) {
+        const SDL_FRect& r = menuTopRects_[i];
+        const bool open = !menuPath_.empty() && menuPath_[0] == i;
+        const bool hover = pointInRect(mouseX_, mouseY_, r);
+        if (open || hover) {
+            SDL_SetRenderDrawColor(renderer_, 49, 106, 197, 255);
+            SDL_RenderFillRect(renderer_, &r);
+        }
+        drawMenuLabel(model[i].label, r.x + 9.0f, 4.0f, 12,
+                      (open || hover) ? SDL_Color{255, 255, 255, 255}
+                                      : SDL_Color{0, 0, 0, 255});
+    }
+
+    if (menuPath_.empty()) return;
+    const MenuLayout layout = buildMenuLayout();
+    for (const SDL_FRect& p : layout.panels) {
+        SDL_SetRenderDrawColor(renderer_, 240, 240, 240, 255);
+        SDL_RenderFillRect(renderer_, &p);
+        SDL_SetRenderDrawColor(renderer_, 128, 128, 128, 255);
+        SDL_RenderRect(renderer_, &p);
+        SDL_FRect inner{p.x + 1, p.y + 1, p.w - 2, p.h - 2};
+        SDL_SetRenderDrawColor(renderer_, 255, 255, 255, 255);
+        SDL_RenderRect(renderer_, &inner);
+    }
+    for (const MenuHit& hit : layout.hits) {
+        const MenuEntry& e = *hit.entry;
+        const SDL_FRect& r = hit.rect;
+        if (e.label == "-") {
+            SDL_SetRenderDrawColor(renderer_, 160, 160, 160, 255);
+            SDL_RenderLine(renderer_, r.x + 4.0f, r.y + 10.0f,
+                           r.x + r.w - 4.0f, r.y + 10.0f);
+            continue;
+        }
+        const bool hover = pointInRect(mouseX_, mouseY_, r) && e.enabled;
+        if (hover) {
+            SDL_SetRenderDrawColor(renderer_, 49, 106, 197, 255);
+            SDL_RenderFillRect(renderer_, &r);
+        }
+        const SDL_Color textColor = !e.enabled ? SDL_Color{128, 128, 128, 255}
+                                  : hover ? SDL_Color{255, 255, 255, 255}
+                                          : SDL_Color{0, 0, 0, 255};
+        if (menuChecked(e.id)) {
+            SDL_SetRenderDrawColor(renderer_, textColor.r, textColor.g, textColor.b, 255);
+            SDL_RenderLine(renderer_, r.x + 4.0f, r.y + 11.0f, r.x + 7.0f, r.y + 15.0f);
+            SDL_RenderLine(renderer_, r.x + 7.0f, r.y + 15.0f, r.x + 13.0f, r.y + 5.0f);
+        }
+        drawMenuLabel(e.label, r.x + 22.0f, r.y + 3.0f, 12, textColor);
+        if (!e.children.empty()) {
+            SDL_SetRenderDrawColor(renderer_, textColor.r, textColor.g, textColor.b, 255);
+            const float ax = r.x + r.w - 13.0f;
+            const float ay = r.y + 7.0f;
+            SDL_RenderLine(renderer_, ax, ay, ax + 5.0f, ay + 4.0f);
+            SDL_RenderLine(renderer_, ax + 5.0f, ay + 4.0f, ax, ay + 8.0f);
+        } else {
+            const std::string shortcut = menuShortcut(e.label);
+            if (!shortcut.empty()) {
+                drawText(shortcut, r.x + r.w - 10.0f, r.y + 3.0f, 12,
+                         hover ? SDL_Color{255, 255, 255, 255} : SDL_Color{96, 96, 96, 255}, 2);
+            }
+        }
+    }
+}
+
+void App::drawMenu() {
+    // drawBackground() clears the menu client area to black; the splash is the
+    // original TMainForm art and the menu bar is drawn on top.
+    if (assets_.splash()) {
+        const Texture& sp = assets_.splashTexture();
+        SDL_FRect dst{(float(MW) - float(sp.w)) * 0.5f,
+                      (float(MH) - float(sp.h)) * 0.5f,
+                      float(sp.w), float(sp.h)};
+        SDL_RenderTexture(renderer_, assets_.splash(), nullptr, &dst);
+    } else {
+        drawTextShadow("ARCADE LINES", MW / 2.0f, 150, 48,
+                       SDL_Color{235, 245, 255, 255}, 1);
+        drawText("Open Source Port", MW / 2.0f, 212, 20,
+                 SDL_Color{150, 200, 240, 255}, 1);
+    }
+    if (!statusMessage_.empty()) {
+        drawText(statusMessage_, MW / 2.0f, MH - 28.0f, 12,
+                 SDL_Color{220, 220, 220, 230}, 1);
+    }
+    drawMenuBar();
+}
+
+void App::drawStatistics() {
+    SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 225);
     SDL_FRect overlay{0, 0, float(LW), float(LH)};
     SDL_RenderFillRect(renderer_, &overlay);
+    drawPanel(70, 36, 438, 330);
+    drawTextShadow("GAME STATISTICS", LW / 2.0f, 48, 24,
+                   SDL_Color{235, 245, 255, 255}, 1);
+    drawText("Mode: " + (levels_.empty() ? std::string("—") : levels_[selectedLevel_].name),
+             100, 100, 14, SDL_Color{215, 225, 240, 255});
+    drawText("Score: " + std::to_string(game_.score()), 100, 132, 14,
+             SDL_Color{255, 225, 120, 255});
+    drawText("Moves: " + std::to_string(game_.moves()), 100, 164, 14,
+             SDL_Color{215, 225, 240, 255});
+    drawText("Combo: x" + std::to_string(std::max(1, game_.combo())), 100, 196, 14,
+             SDL_Color{215, 225, 240, 255});
+    drawText("Undo left: " + std::to_string(game_.undoLeft()), 100, 228, 14,
+             SDL_Color{215, 225, 240, 255});
+    drawText("Best score: " + std::to_string(bestScore(game_.level().handle)),
+             100, 260, 14, SDL_Color{215, 225, 240, 255});
+}
 
-    drawTextShadow("SELECT MODE", LW / 2.0f, 30, 28, SDL_Color{235, 245, 255, 255}, 1);
+void App::handleMenuMotion(float mx, float my) {
+    layoutMenuBar();
+    if (menuPath_.empty()) return;
 
-    int hovered = -1;
-    for (const UIButton& b : buttons_) {
-        if (b.id >= 200 && b.id < 208 && pointInRect(mouseX_, mouseY_, b.rect)) hovered = b.id - 200;
+    for (int i = 0; i < int(menuTopRects_.size()); ++i) {
+        if (pointInRect(mx, my, menuTopRects_[i])) {
+            if (menuPath_[0] != i) menuPath_ = {i};
+            return;
+        }
     }
-    if (hovered >= 0 && hovered < int(levels_.size())) {
-        const LevelData& d = levels_[hovered];
-        char buf[256];
-        std::snprintf(buf, sizeof(buf), "Colors: %d   Start balls: %d   New per move: %d   Specials: J%d T%d B%d D%d M%d F%d",
-                      d.regularColors, d.startBalls, d.startNewBallsPerMove,
-                      d.jokerProb, d.twoColorProb, d.bucketProb, d.dynamiteProb,
-                      d.multiplicatorProb, d.propellerProb);
-        drawText(buf, LW / 2.0f, 330, 10, SDL_Color{200, 220, 240, 230}, 1);
+
+    const MenuLayout layout = buildMenuLayout();
+    for (const MenuHit& hit : layout.hits) {
+        if (!pointInRect(mx, my, hit.rect)) continue;
+        if (hit.entry->label == "-") return;
+        if (hit.entry->children.empty()) {
+            if (menuPath_.size() > hit.path.size()) menuPath_ = hit.path;
+        } else {
+            menuPath_ = hit.path;
+            menuPath_.push_back(0);
+        }
+        return;
+    }
+
+    bool inside = false;
+    for (const SDL_FRect& p : layout.panels) {
+        if (pointInRect(mx, my, p)) { inside = true; break; }
+    }
+    if (!inside) closeMenus();
+}
+
+bool App::handleMenuClick(float mx, float my) {
+    layoutMenuBar();
+    for (int i = 0; i < int(menuTopRects_.size()); ++i) {
+        if (pointInRect(mx, my, menuTopRects_[i])) {
+            if (menuPath_.size() == 1 && menuPath_[0] == i) closeMenus();
+            else menuPath_ = {i};
+            return true;
+        }
+    }
+    if (menuPath_.empty()) return false;
+
+    const MenuLayout layout = buildMenuLayout();
+    for (const MenuHit& hit : layout.hits) {
+        if (!pointInRect(mx, my, hit.rect)) continue;
+        if (hit.entry->label == "-" || !hit.entry->enabled) return true;
+        if (!hit.entry->children.empty()) {
+            menuPath_ = hit.path;
+            menuPath_.push_back(0);
+            return true;
+        }
+        const int id = hit.entry->id;
+        closeMenus();
+        activateMenu(id);
+        return true;
+    }
+    closeMenus();
+    return false;
+}
+
+void App::closeMenus() {
+    menuPath_.clear();
+}
+
+void App::activateMenu(int id) {
+    if (id == 1000) {
+        startGame(selectedLevel_);
+        return;
+    }
+    if (id == 1001) {
+        returnScreen_ = Screen::Menu;
+        screen_ = Screen::Highscores;
+        applyWindowSize();
+        return;
+    }
+    if (id == 1002) {
+        highscores_.clear();
+        saveHighscores();
+        statusMessage_ = "Highscores reset.";
+        return;
+    }
+    if (id == 1003) {
+        screen_ = Screen::Statistics;
+        applyWindowSize();
+        return;
+    }
+    if (id == 1004) {
+        autosave_ = !autosave_;
+        saveSettings();
+        statusMessage_ = autosave_ ? "Resume last game enabled." : "Resume last game disabled.";
+        return;
+    }
+    if (id == 1005) {
+        showHints_ = !showHints_;
+        saveSettings();
+        return;
+    }
+    if (id == 1006) {
+        running_ = false;
+        return;
+    }
+    if (id >= 1100 && id <= 1107) {
+        selectedLevel_ = modeForMenuIndex(id - 1100);
+        statusMessage_ = "Game Mode: " + levels_[selectedLevel_].name;
+        return;
+    }
+    if (id == 1120) {
+        statusMessage_ = "Custom level editing is not available yet.";
+        return;
+    }
+    if (id >= 1300 && id <= 1302) {
+        setGraphicsSize(id - 1299);
+        return;
+    }
+    if (id == 1310) {
+        statusMessage_ = "Blue Star style is active.";
+        return;
+    }
+    if (id >= 1700 && id <= 1701) {
+        statusMessage_ = id == 1700 ? "3D Morris is a separate Lobstersoft game."
+                                    : "Gemsweeper is a separate Lobstersoft game.";
+        return;
+    }
+    if (id == 1320) {
+        settingsReturn_ = Screen::Menu;
+        screen_ = Screen::Settings;
+        applyWindowSize();
+        return;
+    }
+    if (id >= 1400 && id <= 1410) {
+        const int p = id == 1410 ? 100 : (id - 1400) * 10;
+        musicVolume_ = float(p) / 100.0f;
+        musicOn_ = p > 0;
+        applySettings();
+        saveSettings();
+        return;
+    }
+    if (id >= 1500 && id <= 1510) {
+        const int p = id == 1510 ? 100 : (id - 1500) * 10;
+        sfxVolume_ = float(p) / 100.0f;
+        sfxOn_ = p > 0;
+        applySettings();
+        saveSettings();
+        return;
+    }
+    if (id >= 1600 && id <= 1603) {
+        helpPage_ = id - 1600;
+        returnScreen_ = Screen::Menu;
+        screen_ = Screen::Help;
+        applyWindowSize();
+        return;
     }
 }
 
@@ -1208,14 +1892,9 @@ void App::drawSettings() {
     SDL_RenderFillRect(renderer_, &overlay);
     drawPanel(150, 30, 300, 360);
 
-    drawTextShadow("SETTINGS", LW / 2.0f, 40, 28, SDL_Color{235, 245, 255, 255}, 1);
-    drawText("Music volume", 180, 132, 14, SDL_Color{220, 230, 245, 255});
-    drawText("SFX volume", 180, 176, 14, SDL_Color{220, 230, 245, 255});
-    char buf[32];
-    std::snprintf(buf, sizeof(buf), "%d%%", int(musicVolume_ * 100));
-    drawText(buf, 410, 132, 12, SDL_Color{255, 225, 120, 255});
-    std::snprintf(buf, sizeof(buf), "%d%%", int(sfxVolume_ * 100));
-    drawText(buf, 410, 176, 12, SDL_Color{255, 225, 120, 255});
+    drawTextShadow("PORT SETTINGS", LW / 2.0f, 40, 26, SDL_Color{235, 245, 255, 255}, 1);
+    drawText("Music and effects volume are in the Sound Volume menu.",
+             LW / 2.0f, 92, 11, SDL_Color{180, 200, 220, 230}, 1);
 }
 
 void App::drawHighscores() {
@@ -1249,22 +1928,61 @@ void App::drawHelp() {
     SDL_RenderFillRect(renderer_, &overlay);
     drawPanel(28, 24, 522, 360);
 
-    drawTextShadow("HOW TO PLAY", LW / 2.0f, 26, 26, SDL_Color{235, 245, 255, 255}, 1);
-    const std::vector<std::string> lines = {
-        "Move one piece per turn through connected empty cells. It can turn corners.",
-        "The light-blue path preview shows the route the selected piece will take.",
-        "Align 5 or more same-colored pieces in a row, column, or diagonal to clear them.",
-        "Diagonal rows score as if they were one ball longer.",
-        "Clearing moves do not spawn new pieces. Consecutive clears build combo multipliers.",
-        "Specials: Joker, two-color, fan, dynamite, paint bucket, multipliers, hourglass.",
-        "Time mode: longer rows and combos add time. Hourglass adds 15 seconds.",
-        "",
-        "Controls: click a piece, then a destination.",
-        "Ctrl+Z undo   Esc pause   F11 fullscreen   M music",
-        "",
-        "Original art and audio are loaded from your Arcade Lines installation.",
-        "This project is not affiliated with Lobstersoft or Adrian Grigore."
-    };
+    const char* title = "HOW TO PLAY";
+    std::vector<std::string> lines;
+    if (helpPage_ == 1) {
+        title = "STRATEGY HINTS";
+        lines = {
+            "Plan two moves ahead; the preview column shows what is coming.",
+            "Keep routes open through the middle of the board.",
+            "Build rows that clear two lines at once for a combo.",
+            "Specials are wildcards. Save them for a crowded board.",
+            "In time mode, long rows and combos are worth more time.",
+            "Avoid filling corners unless you are setting up a clear.",
+        };
+    } else if (helpPage_ == 2) {
+        title = "DETAILED GAME RULES";
+        lines = {
+            "A piece moves to any reachable empty cell through empty neighbours.",
+            "A row, column, or diagonal of 5 or more matching balls clears.",
+            "Regular balls match by colour; two-colour balls match either colour.",
+            "Jokers and other specials are wildcards but a row needs one real colour.",
+            "Diagonal clears score as if the row were one ball longer.",
+            "Clearing moves do not spawn new balls and build a combo multiplier.",
+            "Dynamite clears all remaining balls of the row's most frequent colour.",
+            "Paint bucket repaints the surrounding 5x5 area.",
+            "Fan blows the first ball it finds to the far end of its line.",
+            "Hourglass adds 15 seconds in time mode.",
+        };
+    } else if (helpPage_ == 3) {
+        title = "ABOUT";
+        lines = {
+            "Arcade Lines — Open Source Port",
+            "",
+            "A clean-room reimplementation of Arcade Lines 1.81.",
+            "Original game by Adrian Grigore / Lobstersoft.",
+            "This project is not affiliated with or endorsed by Lobstersoft.",
+            "",
+            "Original art and audio are loaded at runtime from your own",
+            "Arcade Lines installation and are not distributed with the port.",
+            "",
+            "Port code is open source under the GNU GPL. See LICENSE.",
+        };
+    } else {
+        lines = {
+            "Move one piece per turn through connected empty cells. It can turn corners.",
+            "The light-blue path preview shows the route the selected piece will take.",
+            "Align 5 or more same-colored pieces in a row, column, or diagonal to clear them.",
+            "Diagonal rows score as if they were one ball longer.",
+            "Clearing moves do not spawn new pieces. Consecutive clears build combo multipliers.",
+            "Specials: Joker, two-color, fan, dynamite, paint bucket, multipliers, hourglass.",
+            "Time mode: longer rows and combos add time. Hourglass adds 15 seconds.",
+            "",
+            "Controls: click a piece, then a destination.",
+            "Ctrl+Z undo   Esc pause   F11 fullscreen   M music",
+        };
+    }
+    drawTextShadow(title, LW / 2.0f, 26, 26, SDL_Color{235, 245, 255, 255}, 1);
     float y = 66;
     for (const auto& s : lines) {
         drawText(s, 50, y, 12, SDL_Color{215, 225, 240, 240});
@@ -1284,7 +2002,9 @@ void App::drawButton(const UIButton& b) {
 }
 
 void App::drawButtons() {
-    for (const UIButton& b : buttons_) drawButton(b);
+    for (const UIButton& b : buttons_) {
+        if (b.visible) drawButton(b);
+    }
 }
 
 void App::drawSliders() {
@@ -1304,6 +2024,7 @@ void App::drawSliders() {
 }
 
 int App::logicalWidth() const {
+    if (screen_ == Screen::Menu) return MW;
     if (screen_ == Screen::Playing || screen_ == Screen::Paused || screen_ == Screen::GameOver) {
         return assets_.layout().backgroundW;
     }
@@ -1311,6 +2032,7 @@ int App::logicalWidth() const {
 }
 
 int App::logicalHeight() const {
+    if (screen_ == Screen::Menu) return MH;
     if (screen_ == Screen::Playing || screen_ == Screen::Paused || screen_ == Screen::GameOver) {
         return assets_.layout().backgroundH;
     }
@@ -1342,17 +2064,16 @@ void App::renderFrame(int w, int h) {
 
     switch (screen_) {
     case Screen::Menu: drawMenu(); break;
-    case Screen::ModeSelect: drawModeSelect(); break;
     case Screen::Playing: drawGame(); break;
     case Screen::Paused: drawGame(); drawPaused(); break;
     case Screen::GameOver: drawGame(); drawGameOver(); break;
     case Screen::Settings: drawSettings(); break;
     case Screen::Highscores: drawHighscores(); break;
+    case Screen::Statistics: drawStatistics(); break;
     case Screen::Help: drawHelp(); break;
     }
 
     drawButtons();
-    if (screen_ == Screen::Settings) drawSliders();
 }
 
 void App::presentFrame(int w, int h) {
@@ -1377,14 +2098,19 @@ void App::presentFrame(int w, int h) {
 }
 
 void App::toLogical(float wx, float wy, float& lx, float& ly) const {
+    // Convert window points (which differ from render pixels on HiDPI) before
+    // applying the native-frame letterbox transform.
+    float rx = wx;
+    float ry = wy;
+    SDL_RenderCoordinatesFromWindow(renderer_, wx, wy, &rx, &ry);
     int outW = 0;
     int outH = 0;
     SDL_GetRenderOutputSize(renderer_, &outW, &outH);
     const int w = logicalWidth();
     const int h = logicalHeight();
     const ViewTransform t = computeViewTransform(outW, outH, w, h);
-    lx = (wx - t.ox) / t.scale;
-    ly = (wy - t.oy) / t.scale;
+    lx = (rx - t.ox) / t.scale;
+    ly = (ry - t.oy) / t.scale;
 }
 
 void App::render() {
@@ -1406,8 +2132,10 @@ int App::run() {
             } else if (e.type == SDL_EVENT_KEY_DOWN) {
                 const SDL_Keycode key = e.key.key;
                 const bool ctrl = (e.key.mod & SDL_KMOD_CTRL) != 0;
+                const bool alt = (e.key.mod & SDL_KMOD_ALT) != 0;
                 if (key == SDLK_ESCAPE) {
-                    if (screen_ == Screen::Playing) screen_ = Screen::Paused;
+                    if (!menuPath_.empty()) closeMenus();
+                    else if (screen_ == Screen::Playing) screen_ = Screen::Paused;
                     else if (screen_ == Screen::Paused) screen_ = Screen::Playing;
                     else if (screen_ == Screen::Menu) running_ = false;
                     else screen_ = Screen::Menu;
@@ -1424,15 +2152,42 @@ int App::run() {
                         if (game_.undo()) audio_.play("plop_away", 0.55f);
                         else audio_.play("error", 0.4f);
                     }
+                } else if (ctrl && key == SDLK_N) {
+                    startGame(selectedLevel_);
+                } else if (ctrl && key == SDLK_Q) {
+                    running_ = false;
                 } else if (key == SDLK_F1) {
                     returnScreen_ = screen_;
+                    helpPage_ = 0;
                     screen_ = Screen::Help;
+                    applyWindowSize();
+                } else if (alt && screen_ == Screen::Menu) {
+                    const auto& model = mainMenuModel();
+                    for (int i = 0; i < int(model.size()); ++i) {
+                        const std::string label = menuDisplayLabel(model[i].label);
+                        if (label.empty()) continue;
+                        const char accel = char(std::tolower(static_cast<unsigned char>(label[0])));
+                        if (key == SDL_Keycode(accel)) {
+                            menuPath_ = {i};
+                            break;
+                        }
+                    }
                 }
+            } else if (e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED ||
+                       e.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED ||
+                       e.type == SDL_EVENT_DISPLAY_CONTENT_SCALE_CHANGED ||
+                       e.type == SDL_EVENT_DISPLAY_USABLE_BOUNDS_CHANGED ||
+                       e.type == SDL_EVENT_WINDOW_SHOWN) {
+                // Moving between monitors with different DPI or usable bounds
+                // must re-query the window's display and re-centre the frame.
+                refreshDisplayMetrics();
+                applyWindowSize();
             } else if (e.type == SDL_EVENT_MOUSE_MOTION) {
                 float lx = 0, ly = 0;
                 toLogical(e.motion.x, e.motion.y, lx, ly);
                 mouseX_ = lx;
                 mouseY_ = ly;
+                if (screen_ == Screen::Menu) handleMenuMotion(lx, ly);
                 if (activeSlider_) {
                     for (const UISlider& s : sliders_) {
                         if (s.id == activeSlider_ && s.value) {
@@ -1490,6 +2245,11 @@ int App::run() {
             }
         }
 
+        if (screen_ != lastScreen_) {
+            lastScreen_ = screen_;
+            applyWindowSize();
+        }
+
         const Uint64 now = SDL_GetTicks();
         float dt = float(now - last) / 1000.0f;
         last = now;
@@ -1517,6 +2277,11 @@ void App::randomMoves(Game& game, int count, uint32_t seed) {
         if (legal.empty()) break;
         const auto& m = legal[rng() % legal.size()];
         game.move(m.first.x, m.first.y, m.second.x, m.second.y);
+        game.takeEvents();
+        // Let the move animation finish so matches resolve on arrival, exactly
+        // as they do during interactive play. Use the actual duration because
+        // long corner paths can take more than a second.
+        game.updateAnimations(game.moveAnim().duration + 0.01f);
         game.takeEvents();
         game.tick(0.016f);
     }
@@ -1682,6 +2447,48 @@ int App::rulesTest() {
         check(g.at(8, 8).kind == PieceKind::Regular && g.at(8, 8).color == 5,
               "bucket leaves far ball alone");
     }
+    // A completed row must not disappear until the moving ball arrives.
+    {
+        Game g; g.start(base()); g.debugClearBoard();
+        for (int x = 1; x < 5; ++x) g.debugSet(x, 0, reg(2));
+        g.debugSet(0, 1, reg(2));
+        const bool ok = g.move(0, 1, 0, 0);
+        check(ok, "deferred move accepted");
+        check(g.at(1, 0).kind == PieceKind::Regular, "row stays during move animation");
+        check(g.score() == 0, "score waits for arrival");
+        g.updateAnimations(g.moveAnim().duration + 0.01f);
+        check(g.at(1, 0).empty(), "row clears on arrival");
+        check(g.score() == 3, "score applied on arrival");
+        std::printf("deferred-clear: row survives animation, clears on arrival\n");
+    }
+
+    // The schedule advances on clears too; a clear does not refill the queue.
+    {
+        LevelData regular;
+        regular.startBalls = 0;
+        regular.minimumRowSize = 5;
+        regular.regularColors = 7;
+        regular.startNewBallsPerMove = 2;
+        regular.increaseNMoves = 25;
+        regular.startStepsToNextBallIncrease = 10;
+        regular.startNextStepsToNextBallIncrease = 10;
+
+        Game g;
+        g.start(regular);
+        check(g.preview().size() == 2, "fresh Regular preview = 2");
+
+        for (int i = 0; i < 11; ++i) {
+            g.debugClearBoard();
+            for (int x = 1; x < 5; ++x) g.debugSet(x, 0, reg(2));
+            g.debugSet(0, 1, reg(2));
+            g.debugSet(8, 8, reg(1)); // sentinel: board is never empty
+            const bool ok = g.move(0, 1, 0, 0);
+            check(ok, "schedule clear move accepted");
+            g.updateAnimations(g.moveAnim().duration + 0.01f);
+        }
+        check(g.preview().size() == 2, "clears do not refill the queue");
+        check(g.nextNewBalls() == 3, "clears advance the schedule");
+    }
 
     if (failures == 0) std::printf("rules-test OK\n");
     return failures == 0 ? 0 : 1;
@@ -1728,7 +2535,10 @@ int App::selfTest() {
         randomMoves(game, 2500, 0x9e3779b9u + uint32_t(level.handle));
 
         bool ok = pathsOk && game.score() >= 0 && game.undoLeft() >= 0 && game.timeLeft() >= 0;
-        if (game.preview().size() != 9) ok = false;
+        // The preview queue length follows the spawn schedule and can grow
+        // when the board is crowded; it must never exceed the factory's
+        // practical capacity.
+        if (game.preview().size() > 256) ok = false;
         for (int y = 0; y < Game::N; ++y) {
             for (int x = 0; x < Game::N; ++x) {
                 const Piece& p = game.at(x, y);
@@ -1757,14 +2567,14 @@ int App::screenshot(const std::string& path, int mode, uint32_t seed, int moves,
     nextSeed_ = seed ? seed : 1;
     if (screen == "menu") {
         screen_ = Screen::Menu;
-    } else if (screen == "modes") {
-        screen_ = Screen::ModeSelect;
     } else if (screen == "settings") {
         settingsReturn_ = Screen::Menu;
         screen_ = Screen::Settings;
     } else if (screen == "highscores") {
         returnScreen_ = Screen::Menu;
         screen_ = Screen::Highscores;
+    } else if (screen == "statistics") {
+        screen_ = Screen::Statistics;
     } else if (screen == "help") {
         returnScreen_ = Screen::Menu;
         screen_ = Screen::Help;
@@ -1775,6 +2585,10 @@ int App::screenshot(const std::string& path, int mode, uint32_t seed, int moves,
             randomMoves(game_, moves, seed ? seed : 12345);
             handleGameEvents();
         }
+        // Settle the start-ball plop and any pending move so a still capture
+        // shows full-size pieces.  --move-demo deliberately keeps a move
+        // mid-animation.
+        if (!moveDemo_) game_.updateAnimations(2.0f);
         if (game_.gameOver()) {
             screen_ = Screen::GameOver;
             gameOverHandled_ = true;
@@ -1822,9 +2636,11 @@ static void printUsage(const char* argv0) {
         "  --mute              Start muted\n"
         "  --screenshot <file> Render one frame to a BMP and exit\n"
         "  --moves <n>         With --screenshot, play n random legal moves first\n"
-        "  --screen <name>     With --screenshot: menu, modes, game, settings, highscores, help\n"
+        "  --screen <name>     With --screenshot: menu, game, settings, highscores, statistics, help\n"
         "  --path-demo         With --screenshot: select a piece and show a light-blue route\n"
         "  --move-demo         With --screenshot: move along a route and capture mid-animation\n"
+        "  --menu-path <i,j>   With --screenshot: open a menu path (top,child,...)\n"
+        "  --menu-action <id>  With --screenshot: invoke a menu action id\n"
         "  --selftest          Run headless game-logic checks and exit\n"
         "  --rules-test        Run deterministic scoring/special-piece tests and exit\n"
         "  --help              Show this help\n",
@@ -1844,6 +2660,8 @@ int main(int argc, char** argv) {
     bool rulesTest = false;
     bool pathDemo = false;
     bool moveDemo = false;
+    std::vector<int> menuPath;
+    int menuAction = 0;
 
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -1862,6 +2680,18 @@ int main(int argc, char** argv) {
         else if (a == "--rules-test") rulesTest = true;
         else if (a == "--path-demo") pathDemo = true;
         else if (a == "--move-demo") moveDemo = true;
+        else if (a == "--menu-path") {
+            std::string v; next(v);
+            std::stringstream ss(v);
+            std::string part;
+            while (std::getline(ss, part, ',')) {
+                try { menuPath.push_back(std::stoi(part)); } catch (...) {}
+            }
+        }
+        else if (a == "--menu-action") {
+            std::string v; next(v);
+            try { menuAction = std::stoi(v); } catch (...) {}
+        }
         else if (a == "--help" || a == "-h") { printUsage(argv[0]); return 0; }
     }
 
@@ -1886,6 +2716,8 @@ int main(int argc, char** argv) {
     if (!screenshotPath.empty()) {
         app.setPathDemo(pathDemo);
         app.setMoveDemo(moveDemo);
+        app.setMenuPath(menuPath);
+        if (menuAction != 0) app.activateMenuForTest(menuAction);
         const int rc = app.screenshot(screenshotPath, mode, seed, moves, screenshotScreen);
         app.shutdown();
         return rc;

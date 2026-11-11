@@ -1,8 +1,8 @@
 # Arcade Lines Port — Fidelity and Modernization Plan
 
 Status: in progress. Section 1 (rendering foundation) is complete and tagged
-`m5-render`; sections 2–6 remain. This file is the working plan; milestones
-are tagged in git.
+`m5-render`; section 3 (menu) is complete and tagged `m6-menu`; sections 2,
+4–6 remain. This file is the working plan; milestones are tagged in git.
 
 ## Goals
 
@@ -43,30 +43,39 @@ title, and buttons land exactly on their `.als` rectangles.
 
 ## 2. Gameplay HUD and feel
 
-- [ ] Draw the set3 background at 1:1.
+- [x] Draw the set3 background at 1:1.
 - [ ] Draw the exact `.als` HUD: score caption + number, preview caption +
       balls, time caption + number, time bewell, undo caption/count, sound and
       music buttons, title.
-- [ ] Remove the modern `Undo`, `Pause`, `Menu`, `SFX`, and `Music` buttons.
+- [x] Remove the modern `Undo`, `Pause`, `Menu`, `SFX`, and `Music` buttons.
 - [ ] Use the original sound/music button sprites as clickable hotspots and
       keep keyboard shortcuts.
-- [ ] Use `set3_empty` and `set3_emptyhigh` for the board and path highlight.
+- [x] Use `set3_empty` and `set3_emptyhigh` for the board and path highlight.
 - [ ] Add the 14-frame explosion animation and a sliding fan blow.
 - [ ] Match plop/move animation timing to the `.als` animations where possible.
+- [x] Centre preview balls on `previewX` instead of using it as a left edge.
+- [x] Resolve matches only when the moving ball reaches its destination; the
+      row stays on the board for the whole move animation.
 
-## 3. Menu
+## 3. Menu (complete — `m6-menu`)
 
-- [ ] Replace the dark-panel menu with the original `TMainForm` composition:
+- [x] Replace the dark-panel menu with the original `TMainForm` composition:
       650x490 black window, 400x240 splash, and the DFM menu bar.
-- [ ] Implement the exact menu captions/shortcuts: `Game`, `Game Difficulty`,
+- [x] Implement the exact menu captions/shortcuts: `Game`, `Game Difficulty`,
       `Graphics Settings`, `Sound Volume`, `Help`.
-- [ ] Remove the invented `Select Mode` screen; mode selection is the
+- [x] Remove the invented `Select Mode` screen; mode selection is the
       `Game Difficulty` submenu.
-- [ ] Omit trial/DRM/promotional items because the project is DRM-free.
-- [ ] Move port-only settings (fullscreen, colorblind, reduced motion) into a
+- [x] Omit trial/DRM/promotional items because the project is DRM-free.
+- [x] Move port-only settings (fullscreen, colorblind, reduced motion) into a
       separate `Port Settings` dialog so the main menu stays faithful.
-- [ ] Note: the original menu bar is native Windows; on Linux we match the
+- [x] Note: the original menu bar is native Windows; on Linux we match the
       layout/captions and use a metrically close open font.
+
+The menu tree is data-driven in `src/main.cpp` and transcribed from the
+`TMainForm` DFM. `Graphics Size` reloads the selected skin at runtime, and
+`Game Difficulty` maps `Classic` to the shipped Regular Light Edition level.
+`Autosave Game`, `Show Hints During Game`, and `Adjust Custom Level` are
+present for layout fidelity; their deeper behaviour is still approximate.
 
 ## 4. RNG
 

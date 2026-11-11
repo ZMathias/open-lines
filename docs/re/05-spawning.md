@@ -60,48 +60,82 @@ but means a recorded original game cannot be replayed move-for-move.
 
 ## Initial board
 
-`TFivepGame__StartNewGame` (`0x0049f788`) resets the statistics and the spawn
-schedule. The board is filled with `startballs` pieces taken from the preview
-buffer, not from a separate generator:
+`TFivepGame__StartNewGame` (`0x0049f788`) does:
 
 ```text
-setStartNextBalls(): fill NUMBER_OF_BALLS_ON_START preview entries
-setBallsOnBoard(true): drop those entries on random empty cells
-setNextBalls(): refill the preview
+ResetSpawnSchedule()
+ClearFactory()
+GenerateBalls(startballs)     // 0x49fb4e
+InjectBalls()                 // 0x49fbbd: all startballs land
+GenerateBalls(nextNewBalls)   // 0x49fcbe: initial preview queue
 ```
 
-The port's `placeStartBalls` does the same: it consumes the front of the
-preview queue and refills it.
+The start balls are generated directly, not taken from the preview.  They are
+placed uniformly on empty cells and play the normal plop.  The port's
+`placeStartBalls` now does this, then fills the preview with exactly
+`nextNewBalls` pieces.
 
 ## Placement
 
-`setBallsOnBoard` uses rejection sampling:
+`BoardGetRandomFreeField` (`0x4e3a34`) enumerates every empty cell and returns
+`buf[rand() % buf.count]`.  There is **no rejection sampling**, no row/column
+bias, no anti-match rule and no top-down preference.  Multiple balls injected in
+one move each re-enumerate the empty cells, so earlier balls are seen as
+occupied; the result is a uniformly random subset of the empty cells.
+
+The old note about rejection sampling and a row-major scan was wrong.  The port
+now uses the uniform empty-cell pick.
+
+## Spawn timing and queue
+
+`FUN_004aa360` (called from the post-move state machine) is:
 
 ```text
-randomIndex = 0
-do:
-    if randomIndex > 2:
-        scan from the last random cell for the first empty cell
-        if found: use it and stop
-        randomIndex = 0
-    x = random(0..8)
-    y = random(0..8)
-    randomIndex++
-while cell is occupied
+count = level->nextNewBalls
+empty = board->EmptyCount()
+if empty <= 8:            count -= (count > 2) ? 2 : 1
+else if count > 2 && empty <= 32: count -= 1
+count = min(count, 9)
+
+InjectBalls()             // drain the queue, LIFO, stop at zero empty cells
+GenerateBalls(count)      // append the refill
 ```
 
-The first three attempts are uniform. After three collisions the game scans
-the board from the last random position and takes the first empty cell. The
-port implements this, including the scan start position.
+Rules:
+
+* **Every completed move advances the schedule**, including moves that clear
+  lines (`0x49e0f7` and `0x49e195`).
+* **Balls are injected only on a clean move** — no structure dissolved anywhere
+  in the cascade.  A clear injects and refills nothing, unless it empties the
+  board completely; then the same spawn path runs.
+* The number that actually lands is the **queue length built at the end of the
+  previous refill**, not the freshly computed `nextNewBalls`.  The new rate
+  therefore takes effect one move later.
+* The queue can grow above the nominal rate when the board is crowded:
+  `InjectBalls` stops at zero empty cells and leaves the leftovers queued, then
+  `GenerateBalls` appends the new refill.
+* Time Based mode spawns per move, not on a timer.
+
+The port implements this with `spawnFromQueue()`, `spawnAndRefill()` and
+`refillCount()` in `src/game.cpp`.
 
 ## Preview queue
 
-The preview buffer holds up to 9 balls (`MAX_NEXTBALLS`). The UI shows the
-first 7 (`MAX_NEXTBALLS_SHOWN`); the remaining two are hidden but still count.
-When a ball is placed, it is removed from the front and a new one is generated
-at the back.
+The preview **is** the factory queue (`TBallFactory +0x13c`).  `DrawPreview`
+(`0x4b060c`) walks it and stops at the skin's `max_preview_size` (8 in all
+shipped `.als` files).  There is **no `+1` lookahead**.
 
-The “Next Balls” count in the HUD is `nextnewballs`, not the preview length.
+Fresh-game counts:
+
+| Mode | Initial preview |
+| --- | ---: |
+| Kids, Easy, Regular | 2 |
+| Difficult, Pro | 4 |
+| Regular Lite, Custom, Time Based | 3 |
+
+The old note that Regular shows 3 was a mid-game capture with an accumulated
+queue (or counted the "Next Balls" caption band).  The queue can exceed 9 on a
+crowded board; the display still caps at 8.
 
 ## Balls-per-move schedule
 
@@ -116,8 +150,8 @@ undo              = startundo
 time              = starttimeleft
 ```
 
-`TFivepLevel__AdvanceSpawnSchedule` (`0x004e4188`) runs after a non-clearing
-move:
+`TFivepLevel__AdvanceSpawnSchedule` (`0x004e4188`) runs after **every**
+completed move:
 
 ```text
 if increasenmoves == 0: return
@@ -135,9 +169,25 @@ else:
     nextNewBalls = currentNewBalls
 ```
 
-The effect is a staircase: every `increasenmoves` moves the number of balls
-per move rises by one, with a short intermediate step. The port implements
-this in `Game::advanceSchedule`.
+The `.fpl` fields `i_currentnewballspermove`, `i_nextmovenewballs`,
+`i_stepsballinc` and `i_nextstepsballinc` are **saved mid-game state**, not
+start values; the reset overwrites them.  Difficult's file has
+`i_startnewballspermove = 4` and `i_currentnewballspermove = 5`; the new game
+starts at 4.
+
+| Mode | `startballs` | `startnewballs` | `increasenmoves` | `startsteps` | `startnextsteps` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Kids | 3 | 2 | 0 | 0 | 0 |
+| Easy | 5 | 2 | 0 | 0 | 0 |
+| Regular | 5 | 2 | 25 | 10 | 10 |
+| Difficult | 17 | 4 | 25 | 0 | 0 |
+| Pro | 30 | 4 | 10 | 0 | 0 |
+| Regular Lite | 5 | 3 | 25 | 0 | 0 |
+| Custom | 10 | 3 | 10 | 0 | 0 |
+| Time Based | 15 | 3 | 20 | 0 | 0 |
+
+The port implements the recurrence in `Game::advanceSchedule` and calls it on
+every completed move.
 
 A clearing move does **not** advance the schedule and does **not** drop new
 balls. If a clear empties the board, the original refills it from the preview;

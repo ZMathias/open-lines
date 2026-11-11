@@ -11,6 +11,7 @@ Use `git diff <old>..<new>` to see exactly what changed.
 | `m3-input-ci` | Press-drag-release movement, CMake presets, Linux/Windows/macOS CI, contributing guide |
 | `m4-polish` | Bounded undo history, one clear sound per move, light-blue route cell tint |
 | `m5-render` | Native set3 rendering foundation: `.als` skin parsing/selection, set1/set2 fallback, atlas alpha masks, native-size target with integer nearest-neighbour presentation, exact HUD coordinates |
+| `m6-menu` | Original `TMainForm` menu: 650x490 black form, 400x240 splash, DFM menu bar and submenus, runtime graphics-size switching, Port Settings; preview balls centred and clears deferred until the move arrives |
 
 ## Reviewing a milestone
 
@@ -25,8 +26,7 @@ git show m2-hud
 
 | Planned tag | Focus |
 | --- | --- |
-| `m6-hud` | Section 2: exact `.als` HUD, undo caption/count, explosions and fan animation |
-| `m7-menu` | Section 3: original `TMainForm` menu and difficulty submenu |
+| `m7-hud` | Section 2: exact `.als` HUD, undo caption/count, clickable sound/music buttons, explosions and fan animation |
 | `m8-rng` | Section 4: xoshiro256**/PCG64 RNG, bounded draws, RNG in undo snapshots |
 | `m9-quality` | Section 5: real-time audio callback, cached sprites, fixed timestep, tests |
 | `m10-release` | Section 6: screenshot set, full verification, packaging and release notes |
