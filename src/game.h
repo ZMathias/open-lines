@@ -66,7 +66,7 @@ struct FanBlow {
 
 class Game {
 public:
-    enum class Event { Move, Clear, Explosion, Combo, Fan, Hourglass, Bucket, Invalid, GameOver };
+    enum class Event { Move, Spawn, Clear, Explosion, Combo, Fan, Hourglass, Bucket, Invalid, GameOver };
 
     static constexpr int N = 9;
 

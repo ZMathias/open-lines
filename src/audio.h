@@ -42,4 +42,6 @@ private:
     std::mutex mutex_;
     std::atomic<float> musicVolume_{0.55f};
     std::atomic<float> sfxVolume_{0.85f};
+    std::atomic<bool> musicHeard_{false};
+    std::atomic<bool> debugMixLogged_{false};
 };

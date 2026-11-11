@@ -180,14 +180,19 @@ void Game::placeOnRandomEmpty(const Piece& p) {
 void Game::placeStartBalls() {
     // StartNewGame generates startballs pieces and injects them directly;
     // they are not taken from the preview queue.
+    if (level_.startBalls <= 0) return;
     for (int i = 0; i < level_.startBalls; ++i) {
         placeOnRandomEmpty(spawnPiece());
     }
+    // The original plays plop once per injection batch, not once per ball
+    // (FUN_004aa360, the TBallFactory inject path).
+    events_.push_back(Event::Spawn);
 }
 
 void Game::spawnFromQueue() {
     // InjectBalls pops the queue from the back and stops when the board is
     // full, leaving any leftovers queued.
+    bool injected = false;
     while (!preview_.empty()) {
         std::vector<Cell> free;
         free.reserve(N * N);
@@ -200,7 +205,10 @@ void Game::spawnFromQueue() {
         preview_.pop_back();
         board_[c.y][c.x] = p;
         spawnAnims_.push_back({c.x, c.y, 0});
+        injected = true;
     }
+    // One plop for the whole injection batch, matching FUN_004aa360.
+    if (injected) events_.push_back(Event::Spawn);
 }
 
 int Game::refillCount(int base, int empty) const {
@@ -539,6 +547,9 @@ bool Game::resolveMatches() {
                 // 14-frame fireball explosion (verified against the oracle).
                 dissolves_.push_back({c.x, c.y, p, 0});
             }
+            // TDissolvedStructure plays plop_away (or explode) once per
+            // dissolved structure, not once per ball or per resolve pass.
+            events_.push_back(Event::Clear);
         }
 
         // Dynamite removes every remaining ball of the chosen colour(s).
@@ -576,7 +587,6 @@ bool Game::resolveMatches() {
         scorePopups_.push_back({lastMoveToX_ >= 0 ? lastMoveToX_ : 4,
                                 lastMoveToY_ >= 0 ? lastMoveToY_ : 4,
                                 gained, 0});
-        events_.push_back(Event::Clear);
         if (level_.timeBased) {
             timeLeft_ += rowTimeBonus(totalBalls);
             if (combo_ > 1) timeLeft_ += comboTimeBonus(combo_);

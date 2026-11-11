@@ -4,6 +4,16 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <exception>
+
+namespace {
+bool audioDebug() {
+    static const bool enabled = std::getenv("ARCADELINES_DEBUG_AUDIO") != nullptr;
+    return enabled;
+}
+} // namespace
 
 Audio::~Audio() {
     shutdown();
@@ -11,24 +21,60 @@ Audio::~Audio() {
 
 bool Audio::init(const Assets& assets) {
     assets_ = &assets;
+    musicHeard_ = false;
+    debugMixLogged_ = false;
+
+    // Load the soundtrack before touching the device.  A missing audio device
+    // must not hide a decoder or asset problem, and vice versa.
+    if (!assets.musicData().empty()) {
+        try {
+            music_ = std::make_unique<openmpt::module>(assets.musicData());
+            music_->set_repeat_count(-1);
+            if (audioDebug()) {
+                std::fprintf(stderr,
+                             "[audio] music loaded: %zu bytes, %.1f s, %d channels\n",
+                             assets.musicData().size(),
+                             music_->get_duration_seconds(),
+                             int(music_->get_num_channels()));
+                // Prove the decoder produces samples even when the device is
+                // unavailable (dummy driver, headless tests).  Cosmic.XM opens
+                // with a short silent lead-in, so probe a few seconds in.
+                std::vector<float> probe(2048 * 2, 0.0f);
+                music_->set_position_seconds(5.0);
+                const size_t got = music_->read_interleaved_stereo(48000, 2048, probe.data());
+                float peak = 0.0f;
+                for (size_t i = 0; i < got * 2; ++i) peak = std::max(peak, std::fabs(probe[i]));
+                std::fprintf(stderr, "[audio] decoder probe at 5s: %zu frames, peak %.4f\n", got, peak);
+                music_->set_position_seconds(0.0);
+            }
+        } catch (const std::exception& e) {
+            music_.reset();
+            if (audioDebug()) std::fprintf(stderr, "[audio] music load failed: %s\n", e.what());
+        } catch (...) {
+            music_.reset();
+            if (audioDebug()) std::fprintf(stderr, "[audio] music load failed: unknown exception\n");
+        }
+    } else if (audioDebug()) {
+        std::fprintf(stderr, "[audio] no music data (Cosmic.XM missing or empty)\n");
+    }
+
     SDL_AudioSpec spec{};
     spec.format = SDL_AUDIO_F32;
     spec.channels = 2;
     spec.freq = 48000;
 
     stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, callback, this);
-    if (!stream_) return false;
-
-    if (!assets.musicData().empty()) {
-        try {
-            music_ = std::make_unique<openmpt::module>(assets.musicData());
-            music_->set_repeat_count(-1);
-        } catch (...) {
-            music_.reset();
+    if (!stream_) {
+        if (audioDebug()) {
+            std::fprintf(stderr, "[audio] device open failed: %s\n", SDL_GetError());
         }
+        return false;
     }
 
     SDL_ResumeAudioStreamDevice(stream_);
+    if (audioDebug()) {
+        std::fprintf(stderr, "[audio] device open: 48000 Hz stereo f32\n");
+    }
     return true;
 }
 
@@ -70,9 +116,22 @@ void Audio::mix(float* out, int frames) {
         const size_t got = music_->read_interleaved_stereo(48000, size_t(frames), music.data());
         const float mv = musicVolume_.load();
         for (size_t i = 0; i < got * 2; ++i) out[i] += music[i] * mv;
+        if (audioDebug() && !musicHeard_.load() && got > 0) {
+            float peak = 0.0f;
+            for (size_t i = 0; i < got * 2; ++i) peak = std::max(peak, std::fabs(music[i]));
+            if (peak > 0.0001f) {
+                musicHeard_ = true;
+                std::fprintf(stderr, "[audio] first music samples: %zu frames, peak %.4f, volume %.2f\n",
+                             got, peak, double(mv));
+            }
+        }
     }
 
     const float sv = sfxVolume_.load();
+    if (audioDebug() && !debugMixLogged_.exchange(true)) {
+        std::fprintf(stderr, "[audio] mixer running: music=%s musicVolume=%.2f sfxVolume=%.2f\n",
+                     music_ ? "yes" : "no", double(musicVolume_.load()), double(sv));
+    }
     std::lock_guard<std::mutex> lock(mutex_);
     for (auto it = voices_.begin(); it != voices_.end();) {
         const SoundData* s = it->sound;
