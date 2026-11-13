@@ -257,6 +257,7 @@ private:
     void presentFrame(int w, int h);
     void ensureFrame(int w, int h);
     void ensureGameFrame(int w, int h);
+    void ensurePathLayer(int w, int h);
     bool ribbonInset() const;
     int logicalWidth() const;
     int logicalHeight() const;
@@ -332,6 +333,11 @@ private:
     SDL_Texture* gameFrame_ = nullptr;
     int gameFrameW_ = 0;
     int gameFrameH_ = 0;
+    // The route preview is accumulated on a transparent layer and composited
+    // once, so overlapping translucent segments do not darken at the joints.
+    SDL_Texture* pathLayer_ = nullptr;
+    int pathLayerW_ = 0;
+    int pathLayerH_ = 0;
     int viewW_ = LW;
     int viewH_ = LH;
     Assets assets_;
@@ -497,6 +503,8 @@ void App::shutdown() {
     textCache_.clear();
     for (auto& [k, font] : fonts_) TTF_CloseFont(font);
     fonts_.clear();
+    if (pathLayer_) SDL_DestroyTexture(pathLayer_);
+    pathLayer_ = nullptr;
     if (gameFrame_) SDL_DestroyTexture(gameFrame_);
     gameFrame_ = nullptr;
     if (frame_) SDL_DestroyTexture(frame_);
@@ -1457,38 +1465,64 @@ void App::drawMovePath(const std::vector<Cell>& path) {
         }
     }
 
-    for (size_t i = 0; i + 1 < path.size(); ++i) {
-        const SDL_FPoint a = center(path[i]);
-        const SDL_FPoint b = center(path[i + 1]);
-        const float dx = b.x - a.x;
-        const float dy = b.y - a.y;
-        const float len = std::sqrt(dx * dx + dy * dy);
-        if (len < 0.001f) continue;
-        const float nx = -dy / len;
-        const float ny = dx / len;
-        const int span = std::max(1, int(std::lround(3.0f * u)));
-        for (int off = -span; off <= span; ++off) {
-            const Uint8 alpha = off == 0 ? baseAlpha : Uint8(baseAlpha * 0.30f);
-            SDL_SetRenderDrawColor(renderer_, 110, 205, 255, alpha);
-            SDL_RenderLine(renderer_, a.x + nx * off, a.y + ny * off,
-                           b.x + nx * off, b.y + ny * off);
+    // Accumulate every mark on a transparent layer with opaque colours, then
+    // composite the layer once.  Drawing each translucent segment straight
+    // onto the board made the alpha stack up at every corner and produced the
+    // dark patches at the joints.
+    auto drawMarks = [&](bool opaque) {
+        for (size_t i = 0; i + 1 < path.size(); ++i) {
+            const SDL_FPoint a = center(path[i]);
+            const SDL_FPoint b = center(path[i + 1]);
+            const float dx = b.x - a.x;
+            const float dy = b.y - a.y;
+            const float len = std::sqrt(dx * dx + dy * dy);
+            if (len < 0.001f) continue;
+            const float nx = -dy / len;
+            const float ny = dx / len;
+            const int span = std::max(1, int(std::lround(3.0f * u)));
+            for (int off = -span; off <= span; ++off) {
+                const bool core = off == 0;
+                const Uint8 alpha = opaque ? 255
+                                           : (core ? baseAlpha : Uint8(baseAlpha * 0.30f));
+                if (core) SDL_SetRenderDrawColor(renderer_, 110, 205, 255, alpha);
+                else SDL_SetRenderDrawColor(renderer_, 70, 145, 205, alpha);
+                SDL_RenderLine(renderer_, a.x + nx * off, a.y + ny * off,
+                               b.x + nx * off, b.y + ny * off);
+            }
         }
-    }
 
-    for (size_t i = 1; i + 1 < path.size(); ++i) {
-        const SDL_FPoint p = center(path[i]);
-        const float d = 2.5f * u;
-        SDL_FRect dot{p.x - d, p.y - d, d * 2, d * 2};
-        SDL_SetRenderDrawColor(renderer_, 190, 235, 255, Uint8(225 * pulse));
-        SDL_RenderFillRect(renderer_, &dot);
-    }
+        for (size_t i = 1; i + 1 < path.size(); ++i) {
+            const SDL_FPoint p = center(path[i]);
+            const float d = 2.5f * u;
+            SDL_FRect dot{p.x - d, p.y - d, d * 2, d * 2};
+            SDL_SetRenderDrawColor(renderer_, 190, 235, 255,
+                                   opaque ? 255 : Uint8(225 * pulse));
+            SDL_RenderFillRect(renderer_, &dot);
+        }
 
-    const SDL_FPoint dst = center(path.back());
-    for (int r = 7; r <= 11; r += 4) {
-        const float rr = float(r) * u;
-        SDL_FRect ring{dst.x - rr, dst.y - rr, rr * 2, rr * 2};
-        SDL_SetRenderDrawColor(renderer_, 165, 225, 255, Uint8(190 * pulse));
-        SDL_RenderRect(renderer_, &ring);
+        const SDL_FPoint dst = center(path.back());
+        for (int r = 7; r <= 11; r += 4) {
+            const float rr = float(r) * u;
+            SDL_FRect ring{dst.x - rr, dst.y - rr, rr * 2, rr * 2};
+            SDL_SetRenderDrawColor(renderer_, 165, 225, 255,
+                                   opaque ? 255 : Uint8(190 * pulse));
+            SDL_RenderRect(renderer_, &ring);
+        }
+    };
+
+    SDL_Texture* previousTarget = SDL_GetRenderTarget(renderer_);
+    ensurePathLayer(viewW_, viewH_);
+    if (pathLayer_) {
+        SDL_SetRenderTarget(renderer_, pathLayer_);
+        SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 0);
+        SDL_RenderClear(renderer_);
+        drawMarks(true);
+        SDL_SetRenderTarget(renderer_, previousTarget);
+        SDL_SetTextureAlphaMod(pathLayer_, baseAlpha);
+        SDL_RenderTexture(renderer_, pathLayer_, nullptr, nullptr);
+        SDL_SetTextureAlphaMod(pathLayer_, 255);
+    } else {
+        drawMarks(false);
     }
 }
 
@@ -2463,6 +2497,19 @@ void App::ensureGameFrame(int w, int h) {
     if (gameFrame_) {
         SDL_SetTextureScaleMode(gameFrame_, SDL_SCALEMODE_NEAREST);
         SDL_SetTextureBlendMode(gameFrame_, SDL_BLENDMODE_NONE);
+    }
+}
+
+void App::ensurePathLayer(int w, int h) {
+    if (pathLayer_ && pathLayerW_ == w && pathLayerH_ == h) return;
+    if (pathLayer_) SDL_DestroyTexture(pathLayer_);
+    pathLayer_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_RGBA32,
+                                   SDL_TEXTUREACCESS_TARGET, w, h);
+    pathLayerW_ = w;
+    pathLayerH_ = h;
+    if (pathLayer_) {
+        SDL_SetTextureScaleMode(pathLayer_, SDL_SCALEMODE_NEAREST);
+        SDL_SetTextureBlendMode(pathLayer_, SDL_BLENDMODE_BLEND);
     }
 }
 
