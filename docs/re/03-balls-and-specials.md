@@ -200,7 +200,8 @@ which reproduces the visible behaviour.
 | --- | --- | --- |
 | Ball appears | `set3_<name>_plopping_up.jpg` | 16 steps, scale 100→1000, measured 0.73 s |
 | Propeller on the board | `set3_propeller_active.jpg` | 5-frame loop, same 45.6 ms/step |
-| Any ball dissolves | ball sprite shrink + `set3_sfx0part1/2` (`bluestar_set3_glitzern2.tga`, additive) | ball gone after 22 frames at 30 fps (0.73 s); sparkle 12 + 12 steps |
+| Any ball dissolves | ball sprite shrink only | ball gone after 22 frames at 30 fps (0.73 s) |
+| Score gained | native-size blue/white font digit + `set3_sfx0part1/2` (`bluestar_set3_glitzern2.tga`, additive) at the digit's lower-right | digit stays over the destination ball; sparkle 12 + 12 steps (≈1.09 s) |
 | Dynamite removes a colour | `set3_explosion.jpg` | 14 frames × 45.6 ms ≈ 0.64 s, one instance per removed ball |
 | Propeller pushes a ball | `TMovingMotor` (`pushmotor`) | same 0.10 s/cell constant-speed ramp as a ball move |
 | Bucket splash / hourglass | normal dissolve sparkle | `splash.ogg` / `hourglass.ogg` |

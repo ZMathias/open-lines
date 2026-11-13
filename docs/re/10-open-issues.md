@@ -451,8 +451,11 @@ Mapped from `Blue Star_Set3.als` and the binary:
 
 * spawn plop: 16 steps, scale 100→1000, 0.73 s measured;
 * propeller idle: `set3_propeller_active.jpg`, 5 frames, 45.6 ms/frame;
-* dissolve sparkle: `set3_sfx0part1/part2` on `glitzern2`, 12+12 steps,
-  additive, rotation 0→83→166°;
+* normal dissolve: only the ball shrinks (22 frames at 30 fps, 0.73 s);
+* score gained: a native-size blue/white font digit over the destination ball
+  plus `set3_sfx0part1/part2` on `glitzern2` (12+12 steps, additive, rotation
+  0→83→166°) at the digit's lower-right, lasting ≈1.09 s.  The sparkle belongs
+  to the score popup, not to each dissolved ball;
 * dynamite: `set3_explosion0..13`, 14 frames ≈ 0.64 s, one per removed ball;
 * propeller push: `TMovingMotor` (`pushmotor`), same 0.10 s/cell constant-speed
   ramp as a normal move;

@@ -772,8 +772,10 @@ void Game::updateAnimations(float dt) {
                                     [](const Dissolve& d) { return d.t >= 0.73f; }),
                      dissolves_.end());
     for (auto& p : scorePopups_) p.t += dt;
+    // Oracle capture: the blue/white score digit stays over the destination
+    // ball for the full 24-step glitzern sparkle (about 1.09 s at 30 fps).
     scorePopups_.erase(std::remove_if(scorePopups_.begin(), scorePopups_.end(),
-                                      [](const ScorePopup& p) { return p.t >= 0.80f; }),
+                                      [](const ScorePopup& p) { return p.t >= 1.10f; }),
                        scorePopups_.end());
     for (auto& b : propellerPushes_) b.t += dt;
     propellerPushes_.erase(std::remove_if(propellerPushes_.begin(), propellerPushes_.end(),

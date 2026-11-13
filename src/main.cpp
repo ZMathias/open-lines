@@ -1444,9 +1444,9 @@ void App::drawDissolveSparkle(float cx, float cy, float u) {
         scale = 1.0f - 0.769f * v;
         rot = 83.0f + 83.0f * v;
     }
-    const float alpha = u < 0.8f ? 1.0f : std::clamp((1.0f - u) / 0.2f, 0.0f, 1.0f);
+    const float alpha = u < 0.9f ? 1.0f : std::clamp((1.0f - u) / 0.1f, 0.0f, 1.0f);
 
-    // The sparkle sits at the lower-right edge of the dissolving ball.
+    // The sparkle sits at the lower-right edge of the score digit.
     cx += float(L.cell) * 0.16f;
     cy += float(L.cell) * 0.16f;
 
@@ -1767,30 +1767,32 @@ void App::drawGame() {
                   float(L.boardY) + cy * L.cell, 1.0f);
     }
 
-    // Normal-ball dissolve: the ball shrinks while the original additive
-    // glitzern2 sparkle grows and rotates.  Fireball frames are for dynamite.
+    // Normal-ball dissolve: the oracle capture shows only the ball shrinking.
+    // The glitzern2 sparkle belongs to the score popup below, not to each
+    // dissolved ball.
     for (const Dissolve& d : game_.dissolves()) {
         const float u = std::clamp(d.t / 0.73f, 0.0f, 1.0f);
         const float px = float(L.boardX + d.x * L.cell);
         const float py = float(L.boardY + d.y * L.cell);
         drawPiece(d.piece, px, py, 1.0f - u);
-        drawDissolveSparkle(float(L.boardX + d.x * L.cell) + L.cell * 0.5f,
-                            float(L.boardY + d.y * L.cell) + L.cell * 0.5f, u);
     }
 
-    // Score gained by the move, shown over the destination cell like the
-    // original's blue/white bitmap digits.
+    // Score gained by the move, shown over the destination ball exactly like
+    // the original: a native-size blue/white bitmap digit with the additive
+    // glitzern2 sparkle growing and rotating at its lower-right edge.
     for (const ScorePopup& p : game_.scorePopups()) {
-        const float u = std::clamp(p.t / 0.80f, 0.0f, 1.0f);
-        const float alpha = u < 0.7f ? 1.0f : std::clamp((1.0f - u) / 0.3f, 0.0f, 1.0f);
+        const float u = std::clamp(p.t / 1.10f, 0.0f, 1.0f);
+        const float alpha = u < 0.90f ? 1.0f : std::clamp((1.0f - u) / 0.10f, 0.0f, 1.0f);
         const std::string text = std::to_string(p.points);
-        const float w = bitmapWidth(text, 0.92f);
-        const float h = bitmapHeight(text, 0.92f);
+        const float scale = 1.0f; // font atlas is already the right size
+        const float w = bitmapWidth(text, scale);
+        const float h = bitmapHeight(text, scale);
         const float cx = float(L.boardX + p.x * L.cell) + L.cell * 0.5f;
         const float cy = float(L.boardY + p.y * L.cell) + L.cell * 0.5f;
-        drawBitmapTextOutlined(text, cx - w * 0.5f, cy - h * 0.5f, 0.92f,
+        drawBitmapTextOutlined(text, cx - w * 0.5f, cy - h * 0.5f, scale,
                                SDL_Color{30, 120, 245, Uint8(alpha * 255.0f)},
                                SDL_Color{255, 255, 255, Uint8(alpha * 255.0f)});
+        drawDissolveSparkle(cx, cy, u);
     }
 
     // Explosions.
@@ -3247,6 +3249,17 @@ int App::screenshot(const std::string& path, int mode, uint32_t seed, int moves,
         startGame(mode);
         game_.updateAnimations(2.0f);
         screen_ = Screen::Paused;
+    } else if (screen == "score") {
+        // Visual check for the score digit + glitzern sparkle at its start.
+        startGame(mode);
+        game_.debugClearBoard();
+        Piece red;
+        red.kind = PieceKind::Regular;
+        red.color = 2;
+        for (int x = 2; x <= 6; ++x) game_.debugSet(x, 4, red);
+        game_.debugResolve();
+        game_.updateAnimations(0.30f);
+        screen_ = Screen::Playing;
     } else {
         startGame(mode);
         screen_ = Screen::Playing;
@@ -3305,7 +3318,7 @@ static void printUsage(const char* argv0) {
         "  --mute              Start muted\n"
         "  --screenshot <file> Render one frame to a BMP and exit\n"
         "  --moves <n>         With --screenshot, play n random legal moves first\n"
-        "  --screen <name>     With --screenshot: menu, game, paused, settings, highscores, statistics, help\n"
+        "  --screen <name>     With --screenshot: menu, game, paused, score, settings, highscores, statistics, help\n"
         "  --path-demo         With --screenshot: select a piece and show a light-blue route\n"
         "  --move-demo         With --screenshot: move along a route and capture mid-animation\n"
         "  --menu-path <i,j>   With --screenshot: open a menu path (top,child,...)\n"
