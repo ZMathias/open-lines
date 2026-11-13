@@ -3,6 +3,7 @@
 
 #include <array>
 #include <deque>
+#include <iosfwd>
 #include <random>
 #include <string>
 #include <vector>
@@ -115,6 +116,11 @@ public:
     const MoveAnim& moveAnim() const { return moveAnim_; }
 
     std::vector<Event> takeEvents();
+
+    // Persist a resumable game.  The format is deliberately textual so a
+    // half-written autosave can be detected and rejected on load.
+    bool saveState(std::ostream& out) const;
+    bool loadState(std::istream& in);
 
     // For tests / tooling.
     void setSeed(uint32_t seed);

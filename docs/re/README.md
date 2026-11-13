@@ -37,7 +37,7 @@ the executable has no exported symbols.
 8. [Open questions and verification backlog](07-open-questions.md)
 9. [Live oracle: verified 1.81 behaviour](08-live-oracle.md)
 10. [Session handoff and recovery](09-session-handoff.md)
-11. [Open issues for the next investigation session](10-open-issues.md)
+11. [Resolved defects and investigation record](10-open-issues.md)
 
 ## Ghidra naming convention
 

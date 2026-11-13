@@ -6,9 +6,15 @@ far, and concrete investigation paths.  It is intentionally separate from
 [08 — Live oracle](08-live-oracle.md) and [09 — Session handoff](09-session-handoff.md),
 which describe the verified 1.81 behaviour and the implemented port state.
 
-Current committed baseline: `9974256`
-(`port: match 1.81 HUD, menus, animations, spawning, and DPI handling`).
-`assets/original/` and `build/` are intentionally untracked.
+Current committed baseline: `616fdff`
+(`fix: audio, SFX, pixel alignment, and menu chrome`), plus the rendered
+launcher/ribbon work.  `assets/original/` and `build/` are intentionally
+untracked.
+
+> **Status:** the four defects below were fixed at `616fdff`.  They are kept as
+> a record of the investigation, not as an active task list.  The remaining
+> work is tracked in [07 — Open questions](07-open-questions.md), the audio and
+> DPI verification gaps, and the release/quality backlog.
 
 ---
 
@@ -263,6 +269,10 @@ the set3 width is odd.
 ---
 
 ## 4. Custom Win95 menu bar and ugly escape/pause menu
+
+> **Resolution:** the Win95 chrome was removed at `616fdff`; the current UI is
+> a rendered 44 px ribbon above the untouched canvas plus a launcher.  A native
+> Win32/macOS menu is now optional, not required.
 
 ### Symptom
 

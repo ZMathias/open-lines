@@ -6,9 +6,10 @@
 #   * ORACLE_GAME points at an extracted Arcade Lines 1.81 install
 #   * bass.dll is next to "Arcade Lines.exe"
 #
-# The startup "unregistered evaluation" dialog is dismissed automatically.
-# The game starts in Regular mode.  Every fresh process is a fresh trial
-# session; the evaluation build blocks starting further games after the first.
+# A registered install starts directly in Regular mode.  If an evaluation
+# build is used instead, its startup "unregistered evaluation" dialog is
+# dismissed automatically.  Every fresh evaluation process is a fresh trial
+# session; that build blocks starting further games after the first.
 set -euo pipefail
 cd "$(dirname "$0")"
 . ./env.sh
@@ -42,9 +43,12 @@ nohup wine explorer "/desktop=Arcade,$ORACLE_DESKTOP" "Arcade Lines.exe" \
   >/tmp/oracle-game.log 2>&1 &
 sleep 9
 
-# "Evaluate Arcade Lines" in the startup registration dialog.
-xdotool mousemove 951 718 click 1 || true
-sleep 2
+# "Evaluate Arcade Lines" in the startup registration dialog.  The registered
+# install has no such dialog, so only click when it is actually present.
+if xdotool search --name 'unregistered' >/dev/null 2>&1; then
+  xdotool mousemove 951 718 click 1 || true
+  sleep 2
+fi
 
 # The high-score window is created hidden by the app; leave it alone.
 xdotool search --onlyvisible --name '.*' 2>/dev/null | while read -r w; do

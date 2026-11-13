@@ -107,17 +107,27 @@ Verified results:
 
 ## 1b. Next session priorities
 
-The next investigation session should start with
-[10 — Open issues](10-open-issues.md).  The four user-reported defects are:
+The four user-reported defects from the previous session were fixed at
+`616fdff`:
 
-1. soundtrack silent;
-2. ball sound effect plays far too often (selection/move as well as spawn);
-3. 1px column drift and pixelated green-ball edges;
-4. custom Win95-style menu bar and low-res escape/pause menu to be replaced
-   with platform-native toolbar/menu items.
+1. soundtrack loading/mute handling;
+2. ball SFX contract (one spawn plop per batch, one removal sound per
+   dissolved structure, silent selection/move);
+3. integer frame origin and green-ball crop alignment;
+4. Win95 chrome replaced by a rendered launcher and an always-visible 44 px
+   ribbon above the canvas.
 
-That chapter contains the exact code paths, likely causes, investigation steps,
-and suggested fixes.
+The current priorities are:
+
+1. verify the soundtrack and SFX audibly on a real PipeWire/PulseAudio device;
+2. capture the fan-slide curve and dynamite duration directly from the
+   registered 1.81 oracle;
+3. test real HiDPI/multi-monitor behaviour with a compositor;
+4. work through [07 — Open questions](07-open-questions.md) and the
+   engineering/release backlog.
+
+The registered install at `/home/archvm/workspace/game_install/Arcade Lines`
+removes the old one-game-per-process oracle blocker.
 
 ---
 

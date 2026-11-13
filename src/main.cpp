@@ -25,10 +25,12 @@ constexpr int LW = 578;
 constexpr int LH = 404;
 constexpr int MW = 650; // original TMainForm client size
 constexpr int MH = 490;
-constexpr int MENU_BAR_H = 26;
+// The rendered ribbon is deliberately tall enough that, at 1600x1200, the
+// set3 canvas lands on the same integer origin as the original (163,177).
+constexpr int MENU_BAR_H = 44;
 constexpr int MENU_FONT = 14;
-constexpr float MENU_ROW_H = 26.0f;
-constexpr float MENU_SIDE_PAD = 11.0f;
+constexpr float MENU_ROW_H = 27.0f;
+constexpr float MENU_SIDE_PAD = 13.0f;
 
 enum class Screen {
     Menu,
@@ -145,7 +147,8 @@ const std::vector<MenuEntry>& mainMenuModel(bool inGame) {
 }
 
 bool inGameMenuScreen(Screen screen) {
-    return screen == Screen::Paused || screen == Screen::GameOver;
+    return screen == Screen::Playing || screen == Screen::Paused ||
+           screen == Screen::GameOver;
 }
 
 std::string menuDisplayLabel(const std::string& label) {
@@ -169,6 +172,9 @@ struct UIButton {
     int id = 0;
     int size = 14;
     bool visible = true;
+    // 0 = legacy panel button, 1 = primary menu action, 2 = secondary menu
+    // action, 3 = compact arrow/mode control.
+    int style = 0;
 };
 
 struct UISlider {
@@ -238,6 +244,10 @@ private:
     void saveSettings();
     void loadHighscores();
     void saveHighscores();
+    void saveSession();
+    bool loadSession();
+    void clearSession();
+    std::string sessionPath() const;
     void applySettings();
     void startGame(int index);
     void handleGameEvents();
@@ -246,12 +256,17 @@ private:
     void renderFrame(int w, int h);
     void presentFrame(int w, int h);
     void ensureFrame(int w, int h);
+    void ensureGameFrame(int w, int h);
+    bool ribbonInset() const;
     int logicalWidth() const;
     int logicalHeight() const;
     void toLogical(float wx, float wy, float& lx, float& ly) const;
     void buildUI();
     void drawBackground();
     void drawPanel(float x, float y, float w, float h);
+    void drawGradientRect(float x, float y, float w, float h,
+                          SDL_Color top, SDL_Color bottom);
+    void drawMenuOrb(const char* sprite, float x, float y, float size, Uint8 alpha);
     void drawMenu();
     void drawMenuBar();
     bool menuBarVisible() const;
@@ -311,6 +326,12 @@ private:
     SDL_Texture* frame_ = nullptr;
     int frameW_ = 0;
     int frameH_ = 0;
+    // The playing canvas is rendered into its own native-size target, then
+    // composited below the always-visible ribbon.  Keeping it separate means
+    // the set3 renderer and its pixel alignment are untouched.
+    SDL_Texture* gameFrame_ = nullptr;
+    int gameFrameW_ = 0;
+    int gameFrameH_ = 0;
     int viewW_ = LW;
     int viewH_ = LH;
     Assets assets_;
@@ -345,6 +366,7 @@ private:
     int dragSourceY_ = -1;
     bool dragCandidate_ = false;
     bool gameOverHandled_ = false;
+    bool sessionDirty_ = false;
     bool running_ = true;
 
     float mouseX_ = 0;
@@ -450,16 +472,24 @@ bool App::init(const std::string& cliData, bool fullscreen, bool mute) {
                      double(sfxVolume_), mute_ ? 1 : 0);
     }
     applySettings();
+    nextSeed_ = uint32_t(SDL_GetTicks());
     lastScreen_ = screen_;
 
     if (!levels_.empty()) {
-        game_.setSeed(uint32_t(SDL_GetTicks()));
-        game_.start(levels_[selectedLevel_]);
+        selectedLevel_ = std::clamp(selectedLevel_, 0, int(levels_.size()) - 1);
+        // Restore an interrupted game if one exists, but always open on the
+        // launcher.  The primary action becomes Resume Game in that case.
+        loadSession();
+        sessionDirty_ = false;
+        screen_ = Screen::Menu;
+        SDL_SetWindowTitle(window_, "Arcade Lines");
+        applyWindowSize();
     }
     return true;
 }
 
 void App::shutdown() {
+    saveSession();
     saveSettings();
     saveHighscores();
     audio_.shutdown();
@@ -467,6 +497,8 @@ void App::shutdown() {
     textCache_.clear();
     for (auto& [k, font] : fonts_) TTF_CloseFont(font);
     fonts_.clear();
+    if (gameFrame_) SDL_DestroyTexture(gameFrame_);
+    gameFrame_ = nullptr;
     if (frame_) SDL_DestroyTexture(frame_);
     frame_ = nullptr;
     if (renderer_) SDL_DestroyRenderer(renderer_);
@@ -646,6 +678,74 @@ void App::setGraphicsSize(int set) {
     saveSettings();
 }
 
+std::string App::sessionPath() const {
+    return prefPath_.empty() ? std::string() : prefPath_ + "session.txt";
+}
+
+void App::clearSession() {
+    const std::string path = sessionPath();
+    if (!path.empty()) std::remove(path.c_str());
+}
+
+void App::saveSession() {
+    if (prefPath_.empty() || levels_.empty()) return;
+    // Do not capture a half-finished move.  The previous autosave is still a
+    // valid resume point and will be replaced when the animation settles.
+    if (game_.moveAnim().active) return;
+    if (game_.moves() <= 0 || game_.gameOver()) {
+        clearSession();
+        return;
+    }
+
+    const std::string path = sessionPath();
+    std::ofstream f(path, std::ios::trunc);
+    if (!f) return;
+
+    // The launcher's mode selector can differ from the mode of the game that
+    // is actually in progress.  Persist the game's own level, not the
+    // selector's, or a resume would restore the board under the wrong rules.
+    int levelIndex = selectedLevel_;
+    for (int i = 0; i < int(levels_.size()); ++i) {
+        if (levels_[i].handle == game_.level().handle) {
+            levelIndex = i;
+            break;
+        }
+    }
+
+    f << "ALPORT 1\n";
+    f << levelIndex << ' ' << nextSeed_ << '\n';
+    if (!game_.saveState(f)) {
+        f.close();
+        clearSession();
+    }
+}
+
+bool App::loadSession() {
+    const std::string path = sessionPath();
+    if (path.empty() || levels_.empty()) return false;
+    std::ifstream f(path);
+    if (!f) return false;
+
+    std::string magic;
+    int version = 0;
+    int level = -1;
+    uint32_t nextSeed = 1;
+    if (!(f >> magic >> version) || magic != "ALPORT" || version != 1 ||
+        !(f >> level >> nextSeed) || level < 0 || level >= int(levels_.size())) {
+        clearSession();
+        return false;
+    }
+
+    selectedLevel_ = level;
+    nextSeed_ = nextSeed;
+    game_.start(levels_[selectedLevel_]);
+    if (!game_.loadState(f) || game_.gameOver() || game_.moves() <= 0) {
+        clearSession();
+        return false;
+    }
+    return true;
+}
+
 void App::loadHighscores() {
     highscores_.clear();
     if (prefPath_.empty()) return;
@@ -681,6 +781,8 @@ int App::bestScore(int mode) const {
 
 void App::startGame(int index) {
     if (levels_.empty()) return;
+    clearSession();
+    sessionDirty_ = false;
     selectedLevel_ = std::clamp(index, 0, int(levels_.size()) - 1);
     game_.setSeed(nextSeed_);
     nextSeed_ = nextSeed_ * 1664525u + 1013904223u;
@@ -695,7 +797,9 @@ void App::startGame(int index) {
 }
 
 void App::handleGameEvents() {
-    for (Game::Event e : game_.takeEvents()) {
+    const std::vector<Game::Event> events = game_.takeEvents();
+    if (!events.empty()) sessionDirty_ = true;
+    for (Game::Event e : events) {
         switch (e) {
         // Selection and movement are silent in the original.  The ball sound
         // belongs to injection (spawn) and removal, not to dragging a ball.
@@ -717,6 +821,14 @@ void App::handleGameEvents() {
             }
             break;
         }
+    }
+    // Save once the move animation has settled, so a resumed game never
+    // starts with a piece stranded between two cells.  Only write when
+    // something actually changed; this used to rewrite the whole session on
+    // every frame.
+    if (sessionDirty_ && !game_.moveAnim().active) {
+        saveSession();
+        sessionDirty_ = false;
     }
 }
 
@@ -750,9 +862,37 @@ void App::buildUI() {
     sliders_.clear();
 
     switch (screen_) {
-    case Screen::Menu:
-        // The original TMainForm uses the native menu bar, not large buttons.
+    case Screen::Menu: {
+        auto menuButton = [&](float x, float y, float w, float h,
+                              const std::string& label, int id, int size, int style) {
+            addButton(x, y, w, h, label, id, size);
+            buttons_.back().style = style;
+        };
+
+        const bool canResume = game_.moves() > 0 && !game_.gameOver() &&
+                               !levels_.empty() &&
+                               game_.level().handle == levels_[selectedLevel_].handle;
+        menuButton(125, 300, 400, 52, canResume ? "Resume Game" : "New Game",
+                   2000, 20, 1);
+
+        static const char* labels[5] = {
+            "Highscores", "Statistics", "How To Play", "Settings", "Quit"
+        };
+        static const int ids[5] = {2001, 2002, 2003, 2004, 2005};
+        for (int i = 0; i < 5; ++i) {
+            menuButton(125.0f + float(i) * 81.0f, 362, 76, 38,
+                       labels[i], ids[i], 11, 2);
+        }
+
+        menuButton(133, 422, 30, 28, "<", 2010, 17, 3);
+        menuButton(487, 422, 30, 28, ">", 2011, 17, 3);
+
+        // The mode name itself opens the full Game Mode menu, so the launcher
+        // and the ribbon stay in sync.
+        addButton(169, 420, 312, 32, "", 2012, 12);
+        buttons_.back().visible = false;
         break;
+    }
     case Screen::Playing: {
         // With the original skin the layout sheet supplies the HUD captions
         // and sound/music buttons. Do not paint modern buttons on top of it;
@@ -795,20 +935,81 @@ void App::buildUI() {
         addButton(189, 196, 200, 30, colorblind_ ? "Colorblind: On" : "Colorblind: Off", 604, 14);
         addButton(189, 242, 200, 30, reducedMotion_ ? "Reduced Motion: On" : "Reduced Motion: Off", 605, 14);
         addButton((LW - 120) / 2, 358, 120, 30, "Back", 600, 14);
+        for (UIButton& b : buttons_) b.style = 2;
         break;
     }
     case Screen::Highscores:
     case Screen::Statistics:
     case Screen::Help:
         addButton((LW - 120) / 2, 358, 120, 30, "Back", 700, 14);
+        buttons_.back().style = 2;
         break;
     }
 }
 
 void App::onButton(int id) {
+    // Launcher actions.
+    if (id == 2000) {
+        const bool canResume = game_.moves() > 0 && !game_.gameOver() &&
+                               !levels_.empty() &&
+                               game_.level().handle == levels_[selectedLevel_].handle;
+        if (canResume) {
+            screen_ = Screen::Playing;
+            applyWindowSize();
+        } else {
+            startGame(selectedLevel_);
+        }
+        return;
+    }
+    if (id == 2001) {
+        returnScreen_ = Screen::Menu;
+        screen_ = Screen::Highscores;
+        applyWindowSize();
+        return;
+    }
+    if (id == 2002) {
+        returnScreen_ = Screen::Menu;
+        screen_ = Screen::Statistics;
+        applyWindowSize();
+        return;
+    }
+    if (id == 2003) {
+        returnScreen_ = Screen::Menu;
+        helpPage_ = 0;
+        screen_ = Screen::Help;
+        applyWindowSize();
+        return;
+    }
+    if (id == 2004) {
+        settingsReturn_ = Screen::Menu;
+        screen_ = Screen::Settings;
+        applyWindowSize();
+        return;
+    }
+    if (id == 2005) {
+        running_ = false;
+        return;
+    }
+    if (id == 2010 || id == 2011) {
+        if (!levels_.empty()) {
+            const int n = int(levels_.size());
+            selectedLevel_ = (selectedLevel_ + (id == 2011 ? 1 : n - 1)) % n;
+            statusMessage_ = "Game Mode: " + levels_[selectedLevel_].name;
+        }
+        return;
+    }
+    if (id == 2012) {
+        menuPath_ = {1};
+        return;
+    }
+
     if (id == 300) {
-        if (game_.undo()) audio_.play("plop_away", 0.55f);
-        else audio_.play("error", 0.4f);
+        if (game_.undo()) {
+            audio_.play("plop_away", 0.55f);
+            sessionDirty_ = true;
+        } else {
+            audio_.play("error", 0.4f);
+        }
         return;
     }
     if (id == 301) { screen_ = Screen::Paused; return; }
@@ -846,6 +1047,9 @@ void App::onButton(int id) {
 
 bool App::cellAt(float mx, float my, int& cx, int& cy) const {
     const AlsLayout& L = assets_.layout();
+    // Window coordinates include the rendered ribbon above the game canvas.
+    // Board coordinates start at the canvas origin.
+    if (ribbonInset()) my -= float(MENU_BAR_H);
     if (mx < L.boardX || my < L.boardY) return false;
     const int x = int((mx - L.boardX) / L.cell);
     const int y = int((my - L.boardY) / L.cell);
@@ -899,13 +1103,17 @@ void App::handleSlider(float mx, float my) {
 
 void App::handleClick(float mx, float my) {
     if (menuBarVisible() && handleMenuClick(mx, my)) return;
-    if (screen_ == Screen::Menu) return;
+    // Buttons on the game screens live in canvas coordinates, below the
+    // always-visible ribbon.  Menu/settings/highscore buttons use the full
+    // logical frame.
+    const float buttonY = my - (ribbonInset() ? float(MENU_BAR_H) : 0.0f);
     for (const UIButton& b : buttons_) {
-        if (pointInRect(mx, my, b.rect)) {
+        if (pointInRect(mx, buttonY, b.rect)) {
             onButton(b.id);
             return;
         }
     }
+    if (screen_ == Screen::Menu) return;
     if (screen_ == Screen::Settings) {
         handleSlider(mx, my);
         return;
@@ -914,11 +1122,35 @@ void App::handleClick(float mx, float my) {
 }
 
 void App::drawBackground() {
-    if (screen_ == Screen::Menu || screen_ == Screen::Settings ||
-        screen_ == Screen::Highscores || screen_ == Screen::Statistics ||
-        screen_ == Screen::Help) {
-        SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
-        SDL_RenderClear(renderer_);
+    if (screen_ == Screen::Menu) {
+        drawGradientRect(0, 0, float(MW), float(MH),
+                         SDL_Color{13, 24, 44, 255}, SDL_Color{3, 6, 13, 255});
+
+        // Soft halo behind the original splash, then a sparse star field so
+        // the launcher feels alive without competing with the artwork.
+        SDL_SetRenderDrawColor(renderer_, 44, 116, 196, 10);
+        SDL_FRect halo{88, 30, 474, 286};
+        SDL_RenderFillRect(renderer_, &halo);
+        SDL_SetRenderDrawColor(renderer_, 72, 150, 230, 7);
+        SDL_FRect halo2{108, 42, 434, 262};
+        SDL_RenderFillRect(renderer_, &halo2);
+
+        for (int i = 0; i < 72; ++i) {
+            const float sx = float((i * 97 + 31) % MW);
+            const float sy = float(MENU_BAR_H + 8 + (i * 53) % (MH - MENU_BAR_H - 16));
+            const float tw = 0.45f + 0.55f * std::sin(animTime_ * 0.9f + float(i) * 1.7f);
+            const Uint8 a = Uint8(18 + 42 * std::max(0.0f, tw));
+            SDL_SetRenderDrawColor(renderer_, 170, 205, 245, a);
+            SDL_FRect dot{sx, sy, (i % 7 == 0) ? 2.0f : 1.0f,
+                          (i % 7 == 0) ? 2.0f : 1.0f};
+            SDL_RenderFillRect(renderer_, &dot);
+        }
+        return;
+    }
+    if (screen_ == Screen::Settings || screen_ == Screen::Highscores ||
+        screen_ == Screen::Statistics || screen_ == Screen::Help) {
+        drawGradientRect(0, 0, float(LW), float(LH),
+                         SDL_Color{12, 21, 40, 255}, SDL_Color{3, 6, 13, 255});
         return;
     }
     SDL_SetRenderDrawColor(renderer_, 12, 16, 24, 255);
@@ -934,14 +1166,49 @@ void App::drawBackground() {
 }
 
 void App::drawPanel(float x, float y, float w, float h) {
+    SDL_FRect shadow{x + 4, y + 4, w, h};
+    SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 90);
+    SDL_RenderFillRect(renderer_, &shadow);
+    drawGradientRect(x, y, w, h,
+                     SDL_Color{20, 31, 49, 248}, SDL_Color{7, 12, 21, 248});
     SDL_FRect r{x, y, w, h};
-    SDL_SetRenderDrawColor(renderer_, 10, 14, 22, 215);
-    SDL_RenderFillRect(renderer_, &r);
     SDL_SetRenderDrawColor(renderer_, 70, 110, 160, 220);
     SDL_RenderRect(renderer_, &r);
     SDL_FRect inner{x + 2, y + 2, w - 4, h - 4};
     SDL_SetRenderDrawColor(renderer_, 30, 42, 58, 160);
     SDL_RenderRect(renderer_, &inner);
+    SDL_SetRenderDrawColor(renderer_, 255, 255, 255, 26);
+    SDL_RenderLine(renderer_, x + 2, y + 2, x + w - 2, y + 2);
+}
+
+void App::drawGradientRect(float x, float y, float w, float h,
+                           SDL_Color top, SDL_Color bottom) {
+    auto f = [](SDL_Color c) {
+        return SDL_FColor{float(c.r) / 255.0f, float(c.g) / 255.0f,
+                          float(c.b) / 255.0f, float(c.a) / 255.0f};
+    };
+    SDL_Vertex v[4] = {};
+    v[0].position = SDL_FPoint{x, y};
+    v[0].color = f(top);
+    v[1].position = SDL_FPoint{x + w, y};
+    v[1].color = f(top);
+    v[2].position = SDL_FPoint{x + w, y + h};
+    v[2].color = f(bottom);
+    v[3].position = SDL_FPoint{x, y + h};
+    v[3].color = f(bottom);
+    const int indices[6] = {0, 1, 2, 0, 2, 3};
+    SDL_RenderGeometry(renderer_, nullptr, v, 4, indices, 6);
+}
+
+void App::drawMenuOrb(const char* sprite, float x, float y, float size, Uint8 alpha) {
+    Sprite s = assets_.sprite(sprite);
+    if (!s.valid) return;
+    SDL_Texture* tex = assets_.textureFor(s);
+    if (!tex) return;
+    SDL_SetTextureAlphaMod(tex, alpha);
+    SDL_FRect dst{x, y, size, size};
+    SDL_RenderTexture(renderer_, tex, &s.src, &dst);
+    SDL_SetTextureAlphaMod(tex, 255);
 }
 
 void App::drawText(const std::string& text, float x, float y, int size, SDL_Color color, int align) {
@@ -1600,24 +1867,22 @@ bool App::menuChecked(int id) const {
 }
 
 bool App::menuBarVisible() const {
-    // The playing canvas stays unobstructed (the original menu bar lives
-    // outside the client area).  Esc opens the paused screen, which exposes
-    // the same toolbar without covering the live board or title art.
-    return screen_ == Screen::Menu || screen_ == Screen::Paused ||
-           screen_ == Screen::GameOver;
+    // The ribbon is always available during play.  It lives above the game
+    // canvas, so it never covers the board or the original title art.
+    return screen_ == Screen::Menu || screen_ == Screen::Playing ||
+           screen_ == Screen::Paused || screen_ == Screen::GameOver;
 }
 
 void App::drawMenuBar() {
     layoutMenuBar();
     const float vw = float(logicalWidth());
 
-    // Modern flat toolbar: dark translucent chrome, one accent for hover/open.
-    SDL_SetRenderDrawColor(renderer_, 18, 22, 30, 238);
-    SDL_FRect bar{0, 0, vw, float(MENU_BAR_H)};
-    SDL_RenderFillRect(renderer_, &bar);
-    SDL_SetRenderDrawColor(renderer_, 38, 47, 62, 255);
+    // Modern flat ribbon: subtle vertical gradient, one accent for hover/open.
+    drawGradientRect(0, 0, vw, float(MENU_BAR_H),
+                     SDL_Color{20, 27, 40, 250}, SDL_Color{10, 14, 22, 250});
+    SDL_SetRenderDrawColor(renderer_, 44, 58, 78, 255);
     SDL_RenderLine(renderer_, 0, 0, vw, 0);
-    SDL_SetRenderDrawColor(renderer_, 62, 76, 98, 255);
+    SDL_SetRenderDrawColor(renderer_, 58, 74, 98, 255);
     SDL_RenderLine(renderer_, 0, float(MENU_BAR_H) - 1.0f, vw, float(MENU_BAR_H) - 1.0f);
 
     const auto& model = mainMenuModel(inGameMenuScreen(screen_));
@@ -1633,9 +1898,22 @@ void App::drawMenuBar() {
             SDL_RenderLine(renderer_, hl.x + 2.0f, hl.y + hl.h - 1.0f,
                            hl.x + hl.w - 2.0f, hl.y + hl.h - 1.0f);
         }
-        drawMenuLabel(model[i].label, r.x + MENU_SIDE_PAD, 5.0f, MENU_FONT,
+        drawMenuLabel(model[i].label, r.x + MENU_SIDE_PAD, 13.0f, MENU_FONT,
                       (open || hover) ? SDL_Color{255, 255, 255, 255}
                                       : SDL_Color{206, 215, 228, 255});
+    }
+
+    // Quiet right-hand status: identity on the launcher, live mode/score in
+    // game.  Skip it on the narrow set1 ribbon where it would collide.
+    std::string right;
+    if (screen_ == Screen::Menu) {
+        right = "OPEN SOURCE PORT";
+    } else if (vw >= 900.0f && !levels_.empty()) {
+        right = levels_[selectedLevel_].name + "  ·  " +
+                std::to_string(game_.score()) + " PTS";
+    }
+    if (!right.empty()) {
+        drawText(right, vw - 14.0f, 14.0f, 10, SDL_Color{112, 134, 162, 255}, 2);
     }
 
     if (menuPath_.empty()) return;
@@ -1693,31 +1971,72 @@ void App::drawMenuBar() {
 }
 
 void App::drawMenu() {
-    // drawBackground() clears the menu client area to black; the splash is the
-    // original TMainForm art.  The toolbar is drawn once by renderFrame().
+    // A few slow, low-alpha balls frame the original splash.  They are drawn
+    // before the splash so the artwork always stays the focal point.
+    const float t = animTime_;
+    drawMenuOrb("red", 38.0f + std::sin(t * 0.23f) * 7.0f,
+                92.0f + std::cos(t * 0.31f) * 9.0f, 52, 95);
+    drawMenuOrb("green", 62.0f + std::cos(t * 0.27f) * 6.0f,
+                320.0f + std::sin(t * 0.22f) * 8.0f, 42, 85);
+    drawMenuOrb("blue", 552.0f + std::sin(t * 0.19f) * 8.0f,
+                96.0f + std::cos(t * 0.26f) * 7.0f, 50, 95);
+    drawMenuOrb("yellow", 570.0f + std::cos(t * 0.24f) * 7.0f,
+                318.0f + std::sin(t * 0.29f) * 9.0f, 40, 80);
+
     if (assets_.splash()) {
         const Texture& sp = assets_.splashTexture();
-        SDL_FRect dst{(float(MW) - float(sp.w)) * 0.5f,
-                      (float(MH) - float(sp.h)) * 0.5f,
-                      float(sp.w), float(sp.h)};
+        const float sx = (float(MW) - float(sp.w)) * 0.5f;
+        const float sy = 50.0f;
+        SDL_FRect shadow{sx + 5, sy + 5, float(sp.w), float(sp.h)};
+        SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 110);
+        SDL_RenderFillRect(renderer_, &shadow);
+        SDL_FRect dst{sx, sy, float(sp.w), float(sp.h)};
         SDL_RenderTexture(renderer_, assets_.splash(), nullptr, &dst);
+        SDL_SetRenderDrawColor(renderer_, 92, 150, 220, 90);
+        SDL_RenderRect(renderer_, &dst);
     } else {
-        drawTextShadow("ARCADE LINES", MW / 2.0f, 150, 48,
+        drawTextShadow("ARCADE LINES", MW / 2.0f, 118, 48,
                        SDL_Color{235, 245, 255, 255}, 1);
-        drawText("Open Source Port", MW / 2.0f, 212, 20,
+        drawText("Open Source Port", MW / 2.0f, 180, 20,
                  SDL_Color{150, 200, 240, 255}, 1);
     }
-    if (!statusMessage_.empty()) {
-        drawText(statusMessage_, MW / 2.0f, MH - 28.0f, 12,
-                 SDL_Color{220, 220, 220, 230}, 1);
-    }
+
+    // Halo under the primary action.
+    SDL_SetRenderDrawColor(renderer_, 48, 130, 220, 18);
+    SDL_FRect glow{112, 292, 426, 68};
+    SDL_RenderFillRect(renderer_, &glow);
+
+    // Mode selector slab.  The arrow buttons and the invisible centre hit
+    // target are created in buildUI(), then painted by drawButtons().
+    const float px = 125.0f;
+    const float py = 410.0f;
+    const float pw = 400.0f;
+    const float ph = 48.0f;
+    drawGradientRect(px, py, pw, ph,
+                     SDL_Color{22, 34, 52, 245}, SDL_Color{10, 17, 28, 245});
+    SDL_SetRenderDrawColor(renderer_, 62, 88, 122, 255);
+    SDL_FRect modePanel{px, py, pw, ph};
+    SDL_RenderRect(renderer_, &modePanel);
+    drawText("GAME MODE", px + pw * 0.5f, py + 5, 9,
+             SDL_Color{122, 145, 172, 255}, 1);
+    const std::string modeName = levels_.empty() ? "Regular"
+                                                : levels_[selectedLevel_].name;
+    drawText(modeName, px + pw * 0.5f, py + 18, 15,
+             SDL_Color{232, 242, 255, 255}, 1);
+
+    std::string status = statusMessage_;
+    if (status.size() > 68) status = status.substr(0, 65) + "...";
+    if (status.empty()) status = "Original 1.81 data loaded";
+    drawText(status, 16, float(MH) - 21.0f, 10, SDL_Color{122, 145, 172, 235});
+    drawText("v0.1  ·  Ctrl+Q Quit", float(MW) - 16.0f, float(MH) - 21.0f, 10,
+             SDL_Color{122, 145, 172, 235}, 2);
 }
 
 void App::drawStatistics() {
-    SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 225);
+    SDL_SetRenderDrawColor(renderer_, 4, 8, 15, 170);
     SDL_FRect overlay{0, 0, float(LW), float(LH)};
     SDL_RenderFillRect(renderer_, &overlay);
-    drawPanel(70, 36, 438, 330);
+    drawPanel(70, 36, 438, 360);
     drawTextShadow("GAME STATISTICS", LW / 2.0f, 48, 24,
                    SDL_Color{235, 245, 255, 255}, 1);
     drawText("Mode: " + (levels_.empty() ? std::string("—") : levels_[selectedLevel_].name),
@@ -1802,6 +2121,10 @@ void App::closeMenus() {
 }
 
 void App::activateMenu(int id) {
+    auto returnTo = [&]() {
+        return (screen_ == Screen::Playing || screen_ == Screen::Paused ||
+                screen_ == Screen::GameOver) ? screen_ : Screen::Menu;
+    };
     if (id == 1000) {
         startGame(selectedLevel_);
         return;
@@ -1819,7 +2142,7 @@ void App::activateMenu(int id) {
         return;
     }
     if (id == 1001) {
-        returnScreen_ = Screen::Menu;
+        returnScreen_ = returnTo();
         screen_ = Screen::Highscores;
         applyWindowSize();
         return;
@@ -1831,6 +2154,7 @@ void App::activateMenu(int id) {
         return;
     }
     if (id == 1003) {
+        returnScreen_ = returnTo();
         screen_ = Screen::Statistics;
         applyWindowSize();
         return;
@@ -1853,8 +2177,7 @@ void App::activateMenu(int id) {
         return;
     }
     if (id == 1320) {
-        settingsReturn_ = (screen_ == Screen::Paused || screen_ == Screen::GameOver)
-                              ? screen_ : Screen::Menu;
+        settingsReturn_ = returnTo();
         screen_ = Screen::Settings;
         applyWindowSize();
         return;
@@ -1877,7 +2200,7 @@ void App::activateMenu(int id) {
     }
     if (id >= 1600 && id <= 1603) {
         helpPage_ = id - 1600;
-        returnScreen_ = Screen::Menu;
+        returnScreen_ = returnTo();
         screen_ = Screen::Help;
         applyWindowSize();
         return;
@@ -1911,21 +2234,21 @@ void App::drawGameOver() {
 }
 
 void App::drawSettings() {
-    SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 225);
+    SDL_SetRenderDrawColor(renderer_, 4, 8, 15, 170);
     SDL_FRect overlay{0, 0, float(LW), float(LH)};
     SDL_RenderFillRect(renderer_, &overlay);
     drawPanel(150, 30, 300, 360);
 
     drawTextShadow("PORT SETTINGS", LW / 2.0f, 40, 26, SDL_Color{235, 245, 255, 255}, 1);
-    drawText("Music and effects volume are in the Sound Volume menu.",
+    drawText("Music and FX volume: Sound Volume menu.",
              LW / 2.0f, 92, 11, SDL_Color{180, 200, 220, 230}, 1);
 }
 
 void App::drawHighscores() {
-    SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 225);
+    SDL_SetRenderDrawColor(renderer_, 4, 8, 15, 170);
     SDL_FRect overlay{0, 0, float(LW), float(LH)};
     SDL_RenderFillRect(renderer_, &overlay);
-    drawPanel(24, 24, 530, 360);
+    drawPanel(24, 24, 530, 370);
 
     drawTextShadow("HIGHSCORES", LW / 2.0f, 30, 28, SDL_Color{235, 245, 255, 255}, 1);
     for (int i = 0; i < int(levels_.size()) && i < 8; ++i) {
@@ -1947,10 +2270,10 @@ void App::drawHighscores() {
 }
 
 void App::drawHelp() {
-    SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 225);
+    SDL_SetRenderDrawColor(renderer_, 4, 8, 15, 170);
     SDL_FRect overlay{0, 0, float(LW), float(LH)};
     SDL_RenderFillRect(renderer_, &overlay);
-    drawPanel(28, 24, 522, 360);
+    drawPanel(28, 24, 522, 370);
 
     const char* title = "HOW TO PLAY";
     std::vector<std::string> lines;
@@ -2015,8 +2338,62 @@ void App::drawHelp() {
 }
 
 void App::drawButton(const UIButton& b) {
-    const bool hover = pointInRect(mouseX_, mouseY_, b.rect);
+    const float hoverY = mouseY_ - (ribbonInset() ? float(MENU_BAR_H) : 0.0f);
+    const bool hover = pointInRect(mouseX_, hoverY, b.rect);
     SDL_FRect r = b.rect;
+
+    if (b.style == 1) {
+        // Primary launcher action: a lit, slightly raised blue slab.
+        SDL_FRect shadow{r.x, r.y + 3, r.w, r.h};
+        SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 110);
+        SDL_RenderFillRect(renderer_, &shadow);
+
+        const SDL_Color top = hover ? SDL_Color{64, 142, 224, 255}
+                                   : SDL_Color{42, 111, 190, 255};
+        const SDL_Color bottom = hover ? SDL_Color{28, 82, 150, 255}
+                                      : SDL_Color{19, 62, 122, 255};
+        drawGradientRect(r.x, r.y, r.w, r.h, top, bottom);
+        SDL_SetRenderDrawColor(renderer_, hover ? 150 : 105, hover ? 215 : 175,
+                               hover ? 255 : 235, 255);
+        SDL_RenderRect(renderer_, &r);
+        SDL_SetRenderDrawColor(renderer_, 255, 255, 255, hover ? 70 : 38);
+        SDL_RenderLine(renderer_, r.x + 1, r.y + 1, r.x + r.w - 1, r.y + 1);
+        drawText(b.label, r.x + r.w / 2, r.y + (r.h - b.size) / 2 - 2, b.size,
+                 SDL_Color{248, 252, 255, 255}, 1);
+        return;
+    }
+
+    if (b.style == 2) {
+        // Secondary launcher action: quiet glass tile.
+        const SDL_Color top = hover ? SDL_Color{37, 58, 84, 245}
+                                    : SDL_Color{22, 32, 48, 235};
+        const SDL_Color bottom = hover ? SDL_Color{23, 39, 60, 245}
+                                       : SDL_Color{13, 20, 31, 235};
+        drawGradientRect(r.x, r.y, r.w, r.h, top, bottom);
+        SDL_SetRenderDrawColor(renderer_, hover ? 105 : 56, hover ? 175 : 80,
+                               hover ? 235 : 112, 255);
+        SDL_RenderRect(renderer_, &r);
+        drawText(b.label, r.x + r.w / 2, r.y + (r.h - b.size) / 2 - 1, b.size,
+                 hover ? SDL_Color{255, 255, 255, 255}
+                       : SDL_Color{196, 211, 230, 255}, 1);
+        return;
+    }
+
+    if (b.style == 3) {
+        // Compact mode arrow.
+        drawGradientRect(r.x, r.y, r.w, r.h,
+                         hover ? SDL_Color{44, 78, 122, 255}
+                               : SDL_Color{24, 38, 58, 255},
+                         hover ? SDL_Color{27, 51, 86, 255}
+                               : SDL_Color{14, 23, 36, 255});
+        SDL_SetRenderDrawColor(renderer_, hover ? 120 : 62, hover ? 190 : 88,
+                               hover ? 250 : 120, 255);
+        SDL_RenderRect(renderer_, &r);
+        drawText(b.label, r.x + r.w / 2, r.y + (r.h - b.size) / 2 - 2, b.size,
+                 SDL_Color{230, 241, 255, 255}, 1);
+        return;
+    }
+
     SDL_SetRenderDrawColor(renderer_, hover ? 45 : 28, hover ? 78 : 44, hover ? 120 : 66, 225);
     SDL_RenderFillRect(renderer_, &r);
     SDL_SetRenderDrawColor(renderer_, hover ? 140 : 80, hover ? 200 : 120, hover ? 255 : 170, 255);
@@ -2058,7 +2435,7 @@ int App::logicalWidth() const {
 int App::logicalHeight() const {
     if (screen_ == Screen::Menu) return MH;
     if (screen_ == Screen::Playing || screen_ == Screen::Paused || screen_ == Screen::GameOver) {
-        return assets_.layout().backgroundH;
+        return assets_.layout().backgroundH + MENU_BAR_H;
     }
     return LH;
 }
@@ -2076,7 +2453,56 @@ void App::ensureFrame(int w, int h) {
     }
 }
 
+void App::ensureGameFrame(int w, int h) {
+    if (gameFrame_ && gameFrameW_ == w && gameFrameH_ == h) return;
+    if (gameFrame_) SDL_DestroyTexture(gameFrame_);
+    gameFrame_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_RGBA32,
+                                   SDL_TEXTUREACCESS_TARGET, w, h);
+    gameFrameW_ = w;
+    gameFrameH_ = h;
+    if (gameFrame_) {
+        SDL_SetTextureScaleMode(gameFrame_, SDL_SCALEMODE_NEAREST);
+        SDL_SetTextureBlendMode(gameFrame_, SDL_BLENDMODE_NONE);
+    }
+}
+
+bool App::ribbonInset() const {
+    return screen_ == Screen::Playing || screen_ == Screen::Paused ||
+           screen_ == Screen::GameOver;
+}
+
 void App::renderFrame(int w, int h) {
+    if (ribbonInset()) {
+        // Render the untouched native-size canvas into its own target, then
+        // composite it below the ribbon.  This keeps the set3 pixel alignment
+        // and gives the game a permanent, crisp menu strip.
+        const int gw = assets_.layout().backgroundW;
+        const int gh = assets_.layout().backgroundH;
+        ensureGameFrame(gw, gh);
+
+        viewW_ = gw;
+        viewH_ = gh;
+        SDL_SetRenderTarget(renderer_, gameFrame_);
+        SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
+        SDL_RenderClear(renderer_);
+        drawBackground();
+        drawGame();
+        if (screen_ == Screen::Paused) drawPaused();
+        if (screen_ == Screen::GameOver) drawGameOver();
+        drawButtons();
+
+        ensureFrame(w, h);
+        viewW_ = w;
+        viewH_ = h;
+        SDL_SetRenderTarget(renderer_, frame_);
+        SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
+        SDL_RenderClear(renderer_);
+        SDL_FRect canvas{0, float(MENU_BAR_H), float(gw), float(gh)};
+        SDL_RenderTexture(renderer_, gameFrame_, nullptr, &canvas);
+        drawMenuBar();
+        return;
+    }
+
     ensureFrame(w, h);
     viewW_ = w;
     viewH_ = h;
@@ -2174,8 +2600,12 @@ int App::run() {
                     saveSettings();
                 } else if (ctrl && key == SDLK_Z) {
                     if (screen_ == Screen::Playing) {
-                        if (game_.undo()) audio_.play("plop_away", 0.55f);
-                        else audio_.play("error", 0.4f);
+                        if (game_.undo()) {
+                            audio_.play("plop_away", 0.55f);
+                            sessionDirty_ = true;
+                        } else {
+                            audio_.play("error", 0.4f);
+                        }
                     }
                 } else if (ctrl && key == SDLK_N) {
                     startGame(selectedLevel_);
@@ -2337,6 +2767,7 @@ bool App::setupPathDemo() {
     const Cell dst = best.back();
     mouseX_ = float(L.boardX + dst.x * L.cell + L.cell / 2);
     mouseY_ = float(L.boardY + dst.y * L.cell + L.cell / 2);
+    if (ribbonInset()) mouseY_ += float(MENU_BAR_H);
     return true;
 }
 

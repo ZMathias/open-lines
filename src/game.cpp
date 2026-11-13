@@ -1,13 +1,39 @@
 #include "game.h"
 
 #include <algorithm>
+#include <istream>
+#include <ostream>
 #include <queue>
 #include <set>
 #include <utility>
 
 namespace {
 constexpr int kPreviewSize = 9;   // MAX_NEXTBALLS
+
+void writePiece(std::ostream& out, const Piece& p) {
+    out << int(p.kind) << ' ' << p.color << ' ' << p.color2 << ' ' << p.mult << '\n';
 }
+
+bool readPiece(std::istream& in, Piece& p) {
+    int kind = 0;
+    if (!(in >> kind >> p.color >> p.color2 >> p.mult)) return false;
+    p.kind = static_cast<PieceKind>(std::clamp(kind, 0, int(PieceKind::Magnet)));
+    return true;
+}
+
+void writeBoard(std::ostream& out, const Piece (&board)[Game::N][Game::N]) {
+    for (int y = 0; y < Game::N; ++y)
+        for (int x = 0; x < Game::N; ++x)
+            writePiece(out, board[y][x]);
+}
+
+bool readBoard(std::istream& in, Piece (&board)[Game::N][Game::N]) {
+    for (int y = 0; y < Game::N; ++y)
+        for (int x = 0; x < Game::N; ++x)
+            if (!readPiece(in, board[y][x])) return false;
+    return true;
+}
+} // namespace
 
 Game::Game() {
     std::random_device rd;
@@ -762,4 +788,113 @@ std::vector<Game::Event> Game::takeEvents() {
     std::vector<Event> out = std::move(events_);
     events_.clear();
     return out;
+}
+
+bool Game::saveState(std::ostream& out) const {
+    out << "ALGAME 1\n";
+    out << score_ << ' ' << combo_ << ' ' << moves_ << ' ' << timeLeft_ << ' '
+        << undoLeft_ << ' ' << (gameOver_ ? 1 : 0) << ' '
+        << currentNewBalls_ << ' ' << nextNewBalls_ << ' '
+        << stepsBallInc_ << ' ' << nextStepsBallInc_ << ' ' << seed_ << '\n';
+
+    out << "board\n";
+    writeBoard(out, board_);
+
+    out << "preview " << preview_.size() << '\n';
+    for (const Piece& p : preview_) writePiece(out, p);
+
+    out << "undo " << undoStack_.size() << '\n';
+    for (const UndoState& u : undoStack_) {
+        writeBoard(out, u.board);
+        out << u.score << ' ' << u.combo << ' ' << u.moves << ' ' << u.timeLeft << ' '
+            << u.undoLeft << ' ' << u.currentNewBalls << ' ' << u.nextNewBalls << ' '
+            << u.stepsBallInc << ' ' << u.nextStepsBallInc << '\n';
+        out << "preview " << u.preview.size() << '\n';
+        for (const Piece& p : u.preview) writePiece(out, p);
+        out << "rng " << u.rng << '\n';
+        out << "clock " << u.timeAccum << ' ' << (u.gameOver ? 1 : 0) << '\n';
+    }
+    out << "rng " << rng_ << '\n';
+    out << "clock " << timeAccum_ << ' ' << (gameOver_ ? 1 : 0) << '\n';
+    return bool(out);
+}
+
+bool Game::loadState(std::istream& in) {
+    std::string magic;
+    int version = 0;
+    if (!(in >> magic >> version) || magic != "ALGAME" || version != 1) return false;
+
+    int gameOver = 0;
+    if (!(in >> score_ >> combo_ >> moves_ >> timeLeft_ >> undoLeft_ >> gameOver
+             >> currentNewBalls_ >> nextNewBalls_ >> stepsBallInc_
+             >> nextStepsBallInc_ >> seed_)) {
+        return false;
+    }
+    score_ = std::max(0, score_);
+    combo_ = std::max(0, combo_);
+    moves_ = std::max(0, moves_);
+    timeLeft_ = std::max(0, timeLeft_);
+    undoLeft_ = std::max(0, undoLeft_);
+    currentNewBalls_ = std::clamp(currentNewBalls_, 0, kPreviewSize);
+    nextNewBalls_ = std::clamp(nextNewBalls_, 0, kPreviewSize);
+    stepsBallInc_ = std::max(0, stepsBallInc_);
+    nextStepsBallInc_ = std::max(0, nextStepsBallInc_);
+    gameOver_ = gameOver != 0;
+
+    std::string label;
+    if (!(in >> label) || label != "board" || !readBoard(in, board_)) return false;
+
+    size_t count = 0;
+    if (!(in >> label >> count) || label != "preview" || count > 64) return false;
+    preview_.clear();
+    preview_.reserve(count);
+    for (size_t i = 0; i < count; ++i) {
+        Piece p;
+        if (!readPiece(in, p)) return false;
+        preview_.push_back(p);
+    }
+
+    if (!(in >> label >> count) || label != "undo" || count > 64) return false;
+    undoStack_.clear();
+    for (size_t i = 0; i < count; ++i) {
+        UndoState u;
+        if (!readBoard(in, u.board)) return false;
+        if (!(in >> u.score >> u.combo >> u.moves >> u.timeLeft >> u.undoLeft
+                 >> u.currentNewBalls >> u.nextNewBalls >> u.stepsBallInc
+                 >> u.nextStepsBallInc)) {
+            return false;
+        }
+        size_t previewCount = 0;
+        if (!(in >> label >> previewCount) || label != "preview" || previewCount > 64) return false;
+        u.preview.reserve(previewCount);
+        for (size_t j = 0; j < previewCount; ++j) {
+            Piece p;
+            if (!readPiece(in, p)) return false;
+            u.preview.push_back(p);
+        }
+        if (!(in >> label) || label != "rng" || !(in >> u.rng)) return false;
+        int undoGameOver = 0;
+        if (!(in >> label >> u.timeAccum >> undoGameOver) || label != "clock") return false;
+        u.gameOver = undoGameOver != 0;
+        undoStack_.push_back(std::move(u));
+    }
+
+    // The top-level RNG and clock are the final records.  The stream restores
+    // the exact generator state, so a resumed game continues the same
+    // sequence rather than merely reseeding from the saved seed.
+    if (!(in >> label) || label != "rng" || !(in >> rng_)) return false;
+    int topGameOver = 0;
+    if (!(in >> label >> timeAccum_ >> topGameOver) || label != "clock") return false;
+    gameOver_ = topGameOver != 0;
+
+    explosions_.clear();
+    dissolves_.clear();
+    scorePopups_.clear();
+    fanBlows_.clear();
+    spawnAnims_.clear();
+    events_.clear();
+    moveAnim_ = MoveAnim{};
+    pendingMove_ = false;
+    lastMoveToX_ = lastMoveToY_ = -1;
+    return true;
 }

@@ -1,8 +1,10 @@
 # Arcade Lines Port — Fidelity and Modernization Plan
 
 Status: in progress. Section 1 (rendering foundation) is complete and tagged
-`m5-render`; section 3 (menu) is complete and tagged `m6-menu`; sections 2,
-4–6 remain. This file is the working plan; milestones are tagged in git.
+`m5-render`; sections 2 (HUD/feel) and 3 (menu) are implemented in the current
+tree.  The menu is a rendered launcher plus an always-visible in-game ribbon,
+so a native Win32/macOS menu is optional.  Sections 4–6 (RNG, quality,
+release) remain.  This file is the working plan; milestones are tagged in git.
 
 ## Goals
 

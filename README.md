@@ -26,6 +26,7 @@ The current version is a playable vertical slice with:
 - Additional-ball schedule reproduced from the original binary logic
 - Time-based mode with row/combo time bonuses and hourglass
 - Undo, highscores, settings, help, pause, game-over screens
+- Rendered launcher plus an always-visible in-game ribbon, with autosave/resume
 - Original background, ball atlas, bitmap font, OGG sound effects
 - Original `Cosmic.XM` music via libopenmpt
 - Placeholder art fallback if the original data is missing

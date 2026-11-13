@@ -8,7 +8,13 @@
 export ORACLE_ROOT="${ORACLE_ROOT:-$HOME/opt/arcade}"
 export ORACLE_PREFIX="${ORACLE_PREFIX:-$ORACLE_ROOT/root}"
 export ORACLE_WINEPREFIX="${ORACLE_WINEPREFIX:-$ORACLE_ROOT/wineprefix}"
-export ORACLE_GAME="${ORACLE_GAME:-$ORACLE_ROOT/installer/app}"
+if [ -z "${ORACLE_GAME:-}" ]; then
+  if [ -d "$HOME/workspace/game_install/Arcade Lines" ]; then
+    export ORACLE_GAME="$HOME/workspace/game_install/Arcade Lines"
+  else
+    export ORACLE_GAME="$ORACLE_ROOT/installer/app"
+  fi
+fi
 export ORACLE_DISPLAY="${ORACLE_DISPLAY:-:99}"
 export ORACLE_SCREEN="${ORACLE_SCREEN:-1600x1200x24}"
 export ORACLE_DESKTOP="${ORACLE_DESKTOP:-1600x1200}"
