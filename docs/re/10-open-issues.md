@@ -462,7 +462,16 @@ Mapped from `Blue Star_Set3.als` and the binary:
 * paint bucket: 5×5 Chebyshev repaint, first colour only, `random % (colors-1)`,
   then a full re-scan so the repaint can chain.
 
-### 7.3 Proportional UI
+### 7.3 Score popup
+
+The oracle capture shows a native-size blue/white font digit over the
+destination ball for the full 12+12 step glitzern2 sparkle (≈1.09 s).  The
+sparkle is attached to the score popup at the digit's lower-right, not to each
+dissolving ball.  The port now draws the digit at scale 1.0 (no 0.92 downscale),
+keeps it opaque until the last 10 %, and runs the sparkle from the popup timer.
+`--screen score` captures this state for visual checks.
+
+### 7.4 Proportional UI
 
 The launcher and modal dialogs now render at an integer UI scale
 (`uiScale_ = min(usableW/650, usableH/490)`, capped at 4) and rasterise the UI
@@ -472,12 +481,12 @@ canvas is untouched: it keeps native set3 size and is presented with an integer
 nearest-neighbour transform.  `toLogical()` divides by both the present scale
 and the UI scale so clicks remain correct.
 
-### 7.4 Native menus
+### 7.5 Native menus
 
 Dropped by request.  The rendered ribbon is the only menu surface on every
 platform; no Win32/macOS menu layer will be added.
 
-### 7.5 Persistent original-name mapping
+### 7.6 Persistent original-name mapping
 
 The port now uses the original names for the mapped features:
 
