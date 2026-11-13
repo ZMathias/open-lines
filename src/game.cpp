@@ -73,7 +73,7 @@ void Game::start(const LevelData& level) {
     explosions_.clear();
     dissolves_.clear();
     scorePopups_.clear();
-    fanBlows_.clear();
+    propellerPushes_.clear();
     spawnAnims_.clear();
     lastMoveToX_ = lastMoveToY_ = -1;
     events_.clear();
@@ -156,9 +156,9 @@ Piece Game::spawnPiece() {
     add(PieceKind::Multiplier, multWeight, -1, -1, 6);
     add(PieceKind::Multiplier, multWeight, -1, -1, 9);
 
-    add(PieceKind::Bucket, level_.bucketProb * 10);
+    add(PieceKind::PaintBucket, level_.bucketProb * 10);
     add(PieceKind::Dynamite, level_.dynamiteProb * 10);
-    add(PieceKind::Fan, level_.propellerProb * 10);
+    add(PieceKind::Propeller, level_.propellerProb * 10);
     add(PieceKind::Hourglass, level_.hourglassProb * 10);
 
     int total = 0;
@@ -343,88 +343,83 @@ bool Game::canMove(int fx, int fy, int tx, int ty) const {
     return findPath(fx, fy, tx, ty).size() >= 2;
 }
 
-std::vector<Match> Game::findMatches() const {
-    // The original walks each of the four axes and builds maximal runs of
-    // mutually compatible balls. A run is compatible while there is at least
-    // one base colour that every ball in the run can take:
-    //   - a regular ball forces that colour,
-    //   - a two-colour ball restricts the run to its two colours,
-    //   - every special (joker, dynamite, bucket, multiplier, propeller,
-    //     hourglass) is a wildcard and does not restrict the run.
-    // A run is only valid if it also contains at least one regular ball,
-    // because the original stores the row colour only from base-colour balls.
-    std::vector<Match> matches;
+std::vector<DissolvedStructure> Game::collectDissolvedStructures() const {
+    // The original does not scan maximal runs left to right.  It calls
+    // TAbstractBoard::SearchAndDissolveRow (0x0051731c) for a ball and
+    // DissolveAndCollectBall (0x00517ed8) walks both ways along one axis while
+    // every ball fits the *anchor* ball through TColoredBall::FitsTogetherWith
+    // (vtable +0x44, allowJoker = true).  Every special is a wildcard.
+    //
+    // Restarting the search at every ball matters: when an incompatible ball
+    // sits next to a joker, the joker still belongs to the coloured run on its
+    // other side.  The old left-to-right scan folded that joker into the dead
+    // run, so red / joker / yellow / yellow / yellow / yellow never cleared.
+    std::vector<DissolvedStructure> structures;
+    std::vector<std::vector<int>> seen;
 
     static const int dirs[4][2] = {{1, 0}, {0, 1}, {1, 1}, {1, -1}};
 
-    for (const auto& dir : dirs) {
-        const int dx = dir[0], dy = dir[1];
-        for (int sy = 0; sy < N; ++sy) {
-            for (int sx = 0; sx < N; ++sx) {
-                const int px = sx - dx, py = sy - dy;
-                if (px >= 0 && px < N && py >= 0 && py < N) continue; // not a line start
+    auto fitsAnchor = [](const Piece& anchor, const Piece& p) {
+        if (p.wildcard()) return true;
+        if (p.kind == PieceKind::Regular) return anchor.matches(p.color);
+        if (p.kind == PieceKind::TwoColor)
+            return anchor.matches(p.color) || anchor.matches(p.color2);
+        return false;
+    };
 
-                std::vector<Cell> run;
-                bool candidates[9] = {true, true, true, true, true, true, true, true, true};
-                int baseColor = -1;
-                bool hasBase = false;
+    for (int sy = 0; sy < N; ++sy) {
+        for (int sx = 0; sx < N; ++sx) {
+            const Piece& anchor = board_[sy][sx];
+            // A wildcard cannot seed a run: the original always anchors on a
+            // coloured ball, which is also why a row of only jokers is invalid.
+            if (anchor.empty() || anchor.wildcard()) continue;
 
-                auto closeRun = [&]() {
-                    if (int(run.size()) >= level_.minimumRowSize && hasBase) {
-                        Match m;
-                        m.cells = run;
-                        m.color = baseColor;
-                        m.diagonal = (dx != 0 && dy != 0);
-                        for (const Cell& c : run) {
-                            const Piece& p = board_[c.y][c.x];
-                            if (p.kind == PieceKind::Multiplier)
-                                m.maxMultiplier = std::max(m.maxMultiplier, p.mult);
-                        }
-                        matches.push_back(std::move(m));
-                    }
-                    run.clear();
-                    for (bool& b : candidates) b = true;
-                    baseColor = -1;
-                    hasBase = false;
-                };
+            for (const auto& dir : dirs) {
+                const int dx = dir[0], dy = dir[1];
+                std::vector<Cell> run{{sx, sy}};
 
-                auto addBall = [&](const Cell& c, const Piece& p) {
-                    bool next[9];
-                    for (int i = 0; i < 9; ++i) next[i] = candidates[i];
-                    if (p.kind == PieceKind::Regular) {
-                        for (int i = 0; i < 9; ++i) next[i] = next[i] && (i == p.color);
-                        if (!hasBase) { hasBase = true; baseColor = p.color; }
-                    } else if (p.kind == PieceKind::TwoColor) {
-                        for (int i = 0; i < 9; ++i)
-                            next[i] = next[i] && (i == p.color || i == p.color2);
-                    }
-                    bool any = false;
-                    for (bool b : next) any = any || b;
-                    if (!any) return false;
-                    for (int i = 0; i < 9; ++i) candidates[i] = next[i];
-                    run.push_back(c);
-                    return true;
-                };
-
-                int cx = sx, cy = sy;
-                while (cx >= 0 && cx < N && cy >= 0 && cy < N) {
-                    const Cell c{cx, cy};
+                for (int cx = sx + dx, cy = sy + dy; cx >= 0 && cx < N && cy >= 0 && cy < N;
+                     cx += dx, cy += dy) {
                     const Piece& p = board_[cy][cx];
-                    if (p.empty()) {
-                        closeRun();
-                    } else if (!addBall(c, p)) {
-                        closeRun();
-                        addBall(c, p);
-                    }
-                    cx += dx;
-                    cy += dy;
+                    if (p.empty() || !fitsAnchor(anchor, p)) break;
+                    run.push_back({cx, cy});
                 }
-                closeRun();
+
+                std::vector<Cell> back;
+                for (int cx = sx - dx, cy = sy - dy; cx >= 0 && cx < N && cy >= 0 && cy < N;
+                     cx -= dx, cy -= dy) {
+                    const Piece& p = board_[cy][cx];
+                    if (p.empty() || !fitsAnchor(anchor, p)) break;
+                    back.push_back({cx, cy});
+                }
+                for (auto it = back.rbegin(); it != back.rend(); ++it) run.insert(run.begin(), *it);
+
+                if (int(run.size()) < level_.minimumRowSize) continue;
+
+                // Every coloured ball in the run anchors the same cells, so
+                // collapse the duplicates before scoring.
+                std::vector<int> key;
+                key.reserve(run.size());
+                for (const Cell& c : run) key.push_back(c.y * N + c.x);
+                std::sort(key.begin(), key.end());
+                if (std::find(seen.begin(), seen.end(), key) != seen.end()) continue;
+                seen.push_back(key);
+
+                DissolvedStructure s;
+                s.cells = run;
+                s.color = anchor.color;
+                s.diagonal = (dx != 0 && dy != 0);
+                for (const Cell& c : run) {
+                    const Piece& p = board_[c.y][c.x];
+                    if (p.kind == PieceKind::Multiplier)
+                        s.maxMultiplier = std::max(s.maxMultiplier, p.mult);
+                }
+                structures.push_back(std::move(s));
             }
         }
     }
 
-    return matches;
+    return structures;
 }
 
 int Game::baseScore(int length, bool diagonal) {
@@ -453,7 +448,7 @@ void Game::addExplosion(int x, int y) {
     explosions_.push_back({x, y, 0});
 }
 
-int Game::mostFrequentColor(const std::vector<Cell>& cells) const {
+int Game::getMostFrequentColor(const std::vector<Cell>& cells) const {
     // TDissolvedStructure::GetMostFrequentColor counts both colours of every
     // coloured ball in the structure and returns the first maximum.
     int counts[9] = {};
@@ -471,7 +466,7 @@ int Game::mostFrequentColor(const std::vector<Cell>& cells) const {
     return best;
 }
 
-int Game::randomBucketColor() {
+int Game::randomBallColor() {
     // TFivepLevel::RandomBallColor: random() % (regularColors - 1).
     const int n = std::max(1, level_.regularColors);
     if (n <= 1) return 0;
@@ -479,11 +474,11 @@ int Game::randomBucketColor() {
     return d(rng_);
 }
 
-void Game::applyBucket(const Cell& b) {
+void Game::paintBucketSetState(const Cell& b) {
     // TPaintBucketJoker::SetState with an initial recursion depth of 1
     // repaints the whole 5x5 square around the bucket. Only coloured balls
     // are affected; jokers and other specials keep their identity.
-    const int newColor = randomBucketColor();
+    const int newColor = randomBallColor();
     for (int dy = -2; dy <= 2; ++dy) {
         for (int dx = -2; dx <= 2; ++dx) {
             if (dx == 0 && dy == 0) continue;
@@ -500,7 +495,7 @@ void Game::applyBucket(const Cell& b) {
     }
 }
 
-void Game::applyFan(const Cell& f) {
+void Game::propellerDissolve(const Cell& f) {
     // TPropellerJoker::Dissolve scans N,S,NE,SW,E,W,SE,NW. For the first
     // direction where the first ball has empty space beyond it, the ball is
     // blown to the farthest empty cell in that direction.
@@ -526,47 +521,51 @@ void Game::applyFan(const Cell& f) {
         board_[lastY][lastX] = p;
         board_[ballY][ballX] = Piece{};
         const int dist = std::max(std::abs(lastX - ballX), std::abs(lastY - ballY));
-        fanBlows_.push_back({ballX, ballY, lastX, lastY, p, 0,
-                             std::max(0.12f, 0.06f * float(dist))});
+        // TPropellerJoker::Dissolve (0x00419f90) starts a TMovingMotor through
+        // FUN_00419acc/FUN_004899d4, the same motor family as a ball move.
+        // Use the measured 0.10 s/cell and constant speed, not a separate
+        // ease-out curve.
+        propellerPushes_.push_back({ballX, ballY, lastX, lastY, p, 0,
+                                    0.10f * float(std::max(1, dist))});
         return; // the original returns after the first successful blow
     }
 }
 
-bool Game::resolveMatches() {
+bool Game::searchAndDissolveRows() {
     int totalBalls = 0;
     int sumBase = 0;
     bool any = false;
 
-    std::vector<Match> matches = findMatches();
-    while (!matches.empty()) {
+    std::vector<DissolvedStructure> structures = collectDissolvedStructures();
+    while (!structures.empty()) {
         any = true;
         std::vector<Cell> bucketCells;
-        std::vector<Cell> fanCells;
+        std::vector<Cell> propellerCells;
         std::vector<int> dynamiteColors;
 
         // Inspect every structure before removing anything, so overlapping
-        // matches still see their original balls.
-        for (const Match& m : matches) {
+        // structures still see their original balls.
+        for (const DissolvedStructure& s : structures) {
             combo_ += 1;
-            totalBalls += int(m.cells.size());
-            sumBase += baseScore(int(m.cells.size()), m.diagonal) * m.maxMultiplier;
+            totalBalls += int(s.cells.size());
+            sumBase += baseScore(int(s.cells.size()), s.diagonal) * s.maxMultiplier;
 
             bool hasDynamite = false;
-            for (const Cell& c : m.cells) {
+            for (const Cell& c : s.cells) {
                 const Piece& p = board_[c.y][c.x];
-                if (p.kind == PieceKind::Bucket) bucketCells.push_back(c);
-                else if (p.kind == PieceKind::Fan) fanCells.push_back(c);
+                if (p.kind == PieceKind::PaintBucket) bucketCells.push_back(c);
+                else if (p.kind == PieceKind::Propeller) propellerCells.push_back(c);
                 else if (p.kind == PieceKind::Dynamite) hasDynamite = true;
                 else if (p.kind == PieceKind::Hourglass) {
                     timeLeft_ += 15;
                     events_.push_back(Event::Hourglass);
                 }
             }
-            if (hasDynamite) dynamiteColors.push_back(mostFrequentColor(m.cells));
+            if (hasDynamite) dynamiteColors.push_back(getMostFrequentColor(s.cells));
         }
 
-        for (const Match& m : matches) {
-            for (const Cell& c : m.cells) {
+        for (const DissolvedStructure& s : structures) {
+            for (const Cell& c : s.cells) {
                 Piece p = board_[c.y][c.x];
                 board_[c.y][c.x] = Piece{};
                 // Normal clears shrink and sparkle; only dynamite uses the
@@ -597,14 +596,14 @@ bool Game::resolveMatches() {
             if (exploded) events_.push_back(Event::Explosion);
         }
 
-        for (const Cell& b : bucketCells) applyBucket(b);
-        if (!bucketCells.empty()) events_.push_back(Event::Bucket);
+        for (const Cell& b : bucketCells) paintBucketSetState(b);
+        if (!bucketCells.empty()) events_.push_back(Event::PaintBucket);
 
-        for (const Cell& f : fanCells) applyFan(f);
-        if (!fanCells.empty()) events_.push_back(Event::Fan);
+        for (const Cell& f : propellerCells) propellerDissolve(f);
+        if (!propellerCells.empty()) events_.push_back(Event::Propeller);
 
         // A bucket repaint or fan push can complete new rows in the same move.
-        matches = findMatches();
+        structures = collectDissolvedStructures();
     }
 
     if (any) {
@@ -681,7 +680,7 @@ void Game::finishMove() {
 
     // The schedule advances on every completed move, including clears
     // (0x49e0f7 and 0x49e195 in the original).
-    const bool cleared = resolveMatches();
+    const bool cleared = searchAndDissolveRows();
     advanceSchedule();
 
     if (!cleared) {
@@ -721,7 +720,7 @@ bool Game::undo() {
     explosions_.clear();
     dissolves_.clear();
     scorePopups_.clear();
-    fanBlows_.clear();
+    propellerPushes_.clear();
     spawnAnims_.clear();
     moveAnim_ = MoveAnim{};
     pendingMove_ = false;
@@ -767,17 +766,19 @@ void Game::updateAnimations(float dt) {
                                      [](const Explosion& e) { return e.t >= 0.64f; }),
                       explosions_.end());
     for (auto& d : dissolves_) d.t += dt;
+    // Oracle capture: a dissolving ball shrinks over 22 frames at 30 fps
+    // (0.73 s), the same 16-step/45.6 ms clock as the plop.
     dissolves_.erase(std::remove_if(dissolves_.begin(), dissolves_.end(),
-                                    [](const Dissolve& d) { return d.t >= 0.65f; }),
+                                    [](const Dissolve& d) { return d.t >= 0.73f; }),
                      dissolves_.end());
     for (auto& p : scorePopups_) p.t += dt;
     scorePopups_.erase(std::remove_if(scorePopups_.begin(), scorePopups_.end(),
                                       [](const ScorePopup& p) { return p.t >= 0.80f; }),
                        scorePopups_.end());
-    for (auto& b : fanBlows_) b.t += dt;
-    fanBlows_.erase(std::remove_if(fanBlows_.begin(), fanBlows_.end(),
-                                   [](const FanBlow& b) { return b.t >= b.duration; }),
-                    fanBlows_.end());
+    for (auto& b : propellerPushes_) b.t += dt;
+    propellerPushes_.erase(std::remove_if(propellerPushes_.begin(), propellerPushes_.end(),
+                                   [](const PropellerPush& b) { return b.t >= b.duration; }),
+                    propellerPushes_.end());
     for (auto& s : spawnAnims_) s.t += dt;
     spawnAnims_.erase(std::remove_if(spawnAnims_.begin(), spawnAnims_.end(),
                                      [](const SpawnAnim& s) { return s.t >= 0.73f; }),
@@ -890,7 +891,7 @@ bool Game::loadState(std::istream& in) {
     explosions_.clear();
     dissolves_.clear();
     scorePopups_.clear();
-    fanBlows_.clear();
+    propellerPushes_.clear();
     spawnAnims_.clear();
     events_.clear();
     moveAnim_ = MoveAnim{};

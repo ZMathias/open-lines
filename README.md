@@ -115,12 +115,15 @@ and nearest-neighbour filtering. Pieces and preview balls are drawn at the
 full 80px cell size, and the HUD captions, numbers, buttons, and title use
 the coordinates and crops from the `.als` file. The set 1 and set 2
 backgrounds are the set 3 sheet scaled once at load time, not resampled every
-frame. The main menu uses the original `TMainForm` composition: a 650x490
-black client area, the 400x240 splash, and the DFM menu bar (`Game`,
-`Game Difficulty`, `Graphics Settings`, `Sound Volume`, `Help`). Difficulty is
-chosen from its submenu, `Graphics Size` switches skins at runtime, and
-port-only options live under `Graphics Settings > Port Settings...`.
-Promotional, trial, registration, and “buy now” items are omitted.
+frame. The launcher and dialogs keep the original `TMainForm` composition
+(650x490 logical: the 400x240 splash plus the `Game`, `Game Mode`,
+`Graphics Settings`, `Sound Volume`, `Help` ribbon) but render at the largest
+integer UI scale that fits the display, with fonts rasterised at that scale.
+At 1080p the launcher is 1300x980; at 4K it is 2600x1960.  The game canvas is
+never scaled by this path. Difficulty is chosen from the `Game Mode` submenu,
+`Graphics Size` switches skins at runtime, and port-only options live under
+`Graphics Settings > Port Settings...`. Promotional, trial, registration, and
+“buy now” items are omitted, as are native Win32/macOS menus.
 
 ## Movement
 

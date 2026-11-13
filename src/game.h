@@ -14,10 +14,10 @@ enum class PieceKind {
     TwoColor,
     Joker,
     Dynamite,
-    Bucket,
+    PaintBucket,
     Multiplier,
     Hourglass,
-    Fan,
+    Propeller,
     Magnet
 };
 
@@ -28,7 +28,7 @@ struct Piece {
     int mult = 1;
 
     bool empty() const { return kind == PieceKind::Empty; }
-    bool movable() const { return !empty() && kind != PieceKind::Fan; }
+    bool movable() const { return !empty() && kind != PieceKind::Propeller; }
     bool wildcard() const {
         return !empty() && kind != PieceKind::Regular && kind != PieceKind::TwoColor;
     }
@@ -47,9 +47,11 @@ struct Piece {
 
 struct Cell { int x = 0; int y = 0; };
 
-struct Match {
+// FivepClones::TDissolvedStructure.  One row found by
+// TAbstractBoard::SearchAndDissolveRow / DissolveAndCollectBall.
+struct DissolvedStructure {
     std::vector<Cell> cells;
-    int color = 0;          // the unique base colour of the run
+    int color = 0;          // the anchor colour of the run
     bool diagonal = false;
     int maxMultiplier = 1;  // highest 3x/6x/9x joker in the run
 };
@@ -58,7 +60,7 @@ struct Explosion { int x = 0; int y = 0; float t = 0; };
 struct SpawnAnim { int x = 0; int y = 0; float t = 0; };
 struct Dissolve { int x = 0; int y = 0; Piece piece; float t = 0; };
 struct ScorePopup { int x = 0; int y = 0; int points = 0; float t = 0; };
-struct FanBlow {
+struct PropellerPush {
     int fromX = 0, fromY = 0, toX = 0, toY = 0;
     Piece piece;
     float t = 0;
@@ -67,7 +69,7 @@ struct FanBlow {
 
 class Game {
 public:
-    enum class Event { Move, Spawn, Clear, Explosion, Combo, Fan, Hourglass, Bucket, Invalid, GameOver };
+    enum class Event { Move, Spawn, Clear, Explosion, Combo, Propeller, Hourglass, PaintBucket, Invalid, GameOver };
 
     static constexpr int N = 9;
 
@@ -102,7 +104,7 @@ public:
     const std::vector<Explosion>& explosions() const { return explosions_; }
     const std::vector<Dissolve>& dissolves() const { return dissolves_; }
     const std::vector<ScorePopup>& scorePopups() const { return scorePopups_; }
-    const std::vector<FanBlow>& fanBlows() const { return fanBlows_; }
+    const std::vector<PropellerPush>& propellerPushes() const { return propellerPushes_; }
     const std::vector<SpawnAnim>& spawnAnims() const { return spawnAnims_; }
 
     struct MoveAnim {
@@ -128,7 +130,7 @@ public:
     void debugClearBoard();
     void debugSet(int x, int y, const Piece& p) { board_[y][x] = p; }
     void debugSetLevel(const LevelData& level) { level_ = level; }
-    bool debugResolve() { return resolveMatches(); }
+    bool debugResolve() { return searchAndDissolveRows(); }
 
 private:
     struct UndoState {
@@ -158,15 +160,17 @@ private:
     void spawnAndRefill();
     int emptyCellCount() const;
     int refillCount(int base, int empty) const;
-    std::vector<Match> findMatches() const;
-    bool resolveMatches();
+    // Original: TAbstractBoard::SearchAndDissolveRow (0x0051731c) and
+    // TAbstractBoard::DissolveAndCollectBall (0x00517ed8).
+    std::vector<DissolvedStructure> collectDissolvedStructures() const;
+    bool searchAndDissolveRows();
     // Called when the move animation reaches its destination. Keeping match
     // resolution here makes clears happen on arrival instead of mid-flight.
     void finishMove();
-    void applyBucket(const Cell& cell);
-    void applyFan(const Cell& cell);
-    int mostFrequentColor(const std::vector<Cell>& cells) const;
-    int randomBucketColor();
+    void paintBucketSetState(const Cell& cell);
+    void propellerDissolve(const Cell& cell);
+    int getMostFrequentColor(const std::vector<Cell>& cells) const;
+    int randomBallColor();
     void addExplosion(int x, int y);
     bool boardFull() const;
 
@@ -195,7 +199,7 @@ private:
     std::vector<Explosion> explosions_;
     std::vector<Dissolve> dissolves_;
     std::vector<ScorePopup> scorePopups_;
-    std::vector<FanBlow> fanBlows_;
+    std::vector<PropellerPush> propellerPushes_;
     std::vector<SpawnAnim> spawnAnims_;
     int lastMoveToX_ = -1;
     int lastMoveToY_ = -1;

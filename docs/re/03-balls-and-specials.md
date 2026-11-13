@@ -2,8 +2,15 @@
 
 ## Matching model
 
-A row is a maximal run of at least `minimumrowsize` (normally 5) mutually
-compatible balls along one of four axes:
+`TAbstractBoard::SearchAndDissolveRow` (`0x0051731c`) restarts at every ball and
+walks both ways along one axis. `DissolveAndCollectBall` (`0x00517ed8`) keeps
+every ball that fits the **anchor** ball through `FitsTogetherWith`
+(`0x00417df4`, vtable `+0x44`, `allowJoker = true`). The anchor is always a
+coloured ball; a joker is never an anchor, which is also why a row of only
+jokers is invalid.
+
+A row is a run of at least `minimumrowsize` (normally 5) balls along one of four
+axes:
 
 - horizontal,
 - vertical,
@@ -35,9 +42,28 @@ simple joker. So:
   rejected because the original only records the row colour when it sees a
   base-colour ball.
 
-A two-colour ball narrows the candidate colours to its pair. A regular ball
-narrows them to one colour. A wildcard does not narrow them. If the candidate
-set becomes empty, the run ends and a new run starts at the offending ball.
+A two-colour ball fits either of its pair. A regular ball fits only its colour.
+Every special fits anything. Because the anchor is fixed, a joker can sit next
+to an incompatible ball and still complete the coloured run on its other side:
+`red / joker / yellow / yellow / yellow / yellow` dissolves the five yellow-side
+balls. The earlier left-to-right scan folded the joker into the dead `red`
+run and missed the line; `collectDissolvedStructures` now mirrors the anchored
+search and deduplicates the identical structures reported by each anchor.
+
+### Original → port names
+
+| Original (address) | Port |
+| --- | --- |
+| `FivepClones::TDissolvedStructure` | `DissolvedStructure` |
+| `TAbstractBoard::SearchAndDissolveRow` (`0x0051731c`) | `Game::searchAndDissolveRows`, `Game::collectDissolvedStructures` |
+| `TAbstractBoard::DissolveAndCollectBall` (`0x00517ed8`) | anchor walk in `Game::collectDissolvedStructures` |
+| `TColoredBall::FitsTogetherWith` (`0x00417df4`) | `fitsAnchor` + `Piece::matches` |
+| `TDissolvedStructure::GetMostFrequentColor` (`0x004c1f60`) | `Game::getMostFrequentColor` |
+| `TAbstractBoard::SetStatusForCertainBallColor` (`0x005181d8`) | dynamite loop in `Game::searchAndDissolveRows` |
+| `TPaintBucketJoker::SetState` (`0x0041979c`) | `Game::paintBucketSetState` |
+| `TPaintBucketJoker::Dissolve` (`0x004188f0`) | `Game::searchAndDissolveRows` (bucket chain) |
+| `TPropellerJoker::Dissolve` (`0x00419f90`) | `Game::propellerDissolve` |
+| `TFivepLevel::RandomBallColor` (`0x004e8268`) | `Game::randomBallColor` |
 
 ## Regular ball
 
@@ -168,10 +194,25 @@ calls `+0x48`, so the fan is triggered by its own animation/blitter path rather
 than by the generic loop. The port triggers it when the fan is dissolved,
 which reproduces the visible behaviour.
 
+## Animations (`.als` + binary)
+
+| Situation | Resource | Timing |
+| --- | --- | --- |
+| Ball appears | `set3_<name>_plopping_up.jpg` | 16 steps, scale 100→1000, measured 0.73 s |
+| Propeller on the board | `set3_propeller_active.jpg` | 5-frame loop, same 45.6 ms/step |
+| Any ball dissolves | ball sprite shrink + `set3_sfx0part1/2` (`bluestar_set3_glitzern2.tga`, additive) | ball gone after 22 frames at 30 fps (0.73 s); sparkle 12 + 12 steps |
+| Dynamite removes a colour | `set3_explosion.jpg` | 14 frames × 45.6 ms ≈ 0.64 s, one instance per removed ball |
+| Propeller pushes a ball | `TMovingMotor` (`pushmotor`) | same 0.10 s/cell constant-speed ramp as a ball move |
+| Bucket splash / hourglass | normal dissolve sparkle | `splash.ogg` / `hourglass.ogg` |
+
+The explosion frames are 80×80 cells in `bluestar_set3_balls.tga`
+(`set3_explosion0..13`) and are drawn over the removed cell. The port keeps the
+frames on the ball atlas and composites them additively, matching the additive
+sparkle path; the frame index is `t / 0.64 * 14`.
+
 ## What the port still approximates
 
-- The fan's exact trigger point inside the animation is not fully traced.
 - The bucket's two-colour repaint changes only the first colour, matching the
-  binary, but the visual result for a two-colour ball whose first colour
-  becomes equal to its second is not separately handled.
+  binary. When the new first colour equals the second colour the ball is still
+  drawn with its fixed two-colour sprite, as in the original.
 - The magnet is intentionally absent.

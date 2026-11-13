@@ -53,8 +53,8 @@ title, and buttons land exactly on their `.als` rectangles.
 - [ ] Use the original sound/music button sprites as clickable hotspots and
       keep keyboard shortcuts.
 - [x] Use `set3_empty` and `set3_emptyhigh` for the board and path highlight.
-- [ ] Add the 14-frame explosion animation and a sliding fan blow.
-- [ ] Match plop/move animation timing to the `.als` animations where possible.
+- [x] Add the 14-frame explosion animation and a sliding fan blow.
+- [x] Match plop/move animation timing to the `.als` animations where possible.
 - [x] Centre preview balls on `previewX` instead of using it as a left edge.
 - [x] Resolve matches only when the moving ball reaches its destination; the
       row stays on the board for the whole move animation.
@@ -111,11 +111,25 @@ present for layout fidelity; their deeper behaviour is still approximate.
 
 ## Known limits
 
-- The original menu bar is drawn by Windows; exact native font rendering is
-  not portable. The game canvas can be pixel-accurate.
-- The fan's trigger is inferred from `TPropellerJoker__Dissolve` and the
-  dissolve path; the visible behaviour is reproduced, but the exact animation
-  callback is not fully traced.
+- The fan slide is now started by the same `TMovingMotor` as a ball move
+  (`TPropellerJoker::Dissolve` → `FUN_00419acc`/`FUN_004899d4`), so it uses the
+  measured 0.10 s/cell ramp. The exact per-frame motor curve is not extracted.
 - `languages.rc` is still encoded; menu strings are transcribed from the DFM.
-- No live original-game capture is available locally; comparisons use the
-  original assets, DFM resources, and binary analysis.
+- Native Win32/macOS menus are intentionally not implemented. The rendered
+  ribbon is the only menu surface.
+
+## User requests and problems
+- Line checking algorithm is weak. Many cases during gameplay reveal a line that should be cleared but is not.
+  - Fixed: the search now restarts at every ball like
+    `TAbstractBoard::SearchAndDissolveRow`, so a joker next to an incompatible
+    ball still completes the coloured run on its other side.
+- Interface is brittle and does not adapt to changing screen space. It should be a flexible layout and not a fixed "x" pixel width and height.
+  - The launcher and dialogs now render at an integer UI scale derived from the
+    usable display (650x490 → 1300x980 at 1080p, 2600x1960 at 4K) with fonts
+    rasterised at that scale. The game canvas remains native and pixel-perfect.
+- The menu layout looks okay but rendering is dogshit for the menu. Pixelated and really unflexible. It should take up proportional space not fixed height or width.
+  - Addressed by the integer UI scale; text is no longer an upscaled bitmap.
+- The exact animations and sound effects played for all jokers must be investigated.
+  - Mapped in `docs/re/03-balls-and-specials.md`: plop 16 steps/0.73 s,
+    propeller 5-frame loop, glitzern2 dissolve 12+12 steps, dynamite
+    14-frame explosion (~0.64 s), fan `pushmotor`.

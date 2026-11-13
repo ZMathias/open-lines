@@ -261,6 +261,10 @@ private:
     bool ribbonInset() const;
     int logicalWidth() const;
     int logicalHeight() const;
+    int renderScale() const;
+    int frameWidth() const { return logicalWidth() * renderScale(); }
+    int frameHeight() const { return logicalHeight() * renderScale(); }
+    TTF_Font* fontFor(int size);
     void toLogical(float wx, float wy, float& lx, float& ly) const;
     void buildUI();
     void drawBackground();
@@ -363,6 +367,10 @@ private:
     int maxDisplayH_ = 0;
     SDL_DisplayID displayID_ = 0;
     float displayScale_ = 1.0f;
+    // Integer UI scale for the launcher/dialogs.  The game canvas is never
+    // scaled here: it keeps its native pixel size and is presented with an
+    // integer nearest-neighbour transform.
+    int uiScale_ = 1;
     int preferredSet_ = 0;
     bool autosave_ = false;
     bool showHints_ = false;
@@ -629,12 +637,18 @@ void App::refreshDisplayMetrics() {
         // logical usable area to physical pixels using the window's DPI scale.
         maxDisplayW_ = std::max(320, int(float(bounds.w) * displayScale_) - 64);
         maxDisplayH_ = std::max(240, int(float(bounds.h) * displayScale_) - 64);
+        // The launcher and dialogs are laid out at 650x490 logical pixels.
+        // Pick the largest integer scale that fits the usable display so the
+        // UI grows with the screen instead of being a fixed postage stamp.
+        const int fitW = int(float(bounds.w) * displayScale_) / MW;
+        const int fitH = int(float(bounds.h) * displayScale_) / MH;
+        uiScale_ = std::clamp(std::min(fitW, fitH), 1, 4);
     }
     if (std::getenv("ARCADELINES_DEBUG_DISPLAY")) {
         std::fprintf(stderr,
-                     "display=%u scale=%.2f usable=%dx%d+%d+%d max=%dx%d\n",
+                     "display=%u scale=%.2f usable=%dx%d+%d+%d max=%dx%d ui=%d\n",
                      unsigned(displayID_), displayScale_, bounds.w, bounds.h,
-                     bounds.x, bounds.y, maxDisplayW_, maxDisplayH_);
+                     bounds.x, bounds.y, maxDisplayW_, maxDisplayH_, uiScale_);
     }
 }
 
@@ -816,9 +830,9 @@ void App::handleGameEvents() {
         case Game::Event::Clear: audio_.play("plop_away", 0.56f); break;
         case Game::Event::Explosion: audio_.play("explode", 0.80f); break;
         case Game::Event::Combo: audio_.play("combo", 0.65f); break;
-        case Game::Event::Fan: audio_.play("fan", 0.75f); break;
+        case Game::Event::Propeller: audio_.play("fan", 0.75f); break;
         case Game::Event::Hourglass: audio_.play("hourglass", 0.75f); break;
-        case Game::Event::Bucket: audio_.play("splash", 0.75f); break;
+        case Game::Event::PaintBucket: audio_.play("splash", 0.75f); break;
         case Game::Event::Invalid: audio_.play("error", 0.45f); break;
         case Game::Event::GameOver:
             audio_.play("timeout", 0.75f);
@@ -1219,18 +1233,30 @@ void App::drawMenuOrb(const char* sprite, float x, float y, float size, Uint8 al
     SDL_SetTextureAlphaMod(tex, 255);
 }
 
+TTF_Font* App::fontFor(int size) {
+    const int px = std::max(1, int(std::lround(float(size) * float(renderScale()))));
+    auto it = fonts_.find(px);
+    if (it != fonts_.end()) return it->second;
+    if (fontPath_.empty()) return nullptr;
+    TTF_Font* f = TTF_OpenFont(fontPath_.c_str(), float(px));
+    if (f) fonts_[px] = f;
+    return f;
+}
+
 void App::drawText(const std::string& text, float x, float y, int size, SDL_Color color, int align) {
     if (text.empty() || fonts_.empty()) return;
-    TTF_Font* font = nullptr;
-    auto it = fonts_.lower_bound(size);
-    if (it == fonts_.end()) font = fonts_.rbegin()->second;
-    else font = it->second;
-    if (!font) return;
+    if (!fontFor(size)) return;
 
     SDL_Texture* tex = textTexture(text, size, color);
     if (!tex) return;
+    // Text is rasterised at the UI scale, then drawn in logical units so the
+    // renderer scale maps it back to native pixels 1:1.  Upscaling a small
+    // texture with NEAREST is what made the old menu look pixelated.
+    const float inv = 1.0f / float(renderScale());
     float tw = 0, th = 0;
     SDL_GetTextureSize(tex, &tw, &th);
+    tw *= inv;
+    th *= inv;
     float dx = x;
     if (align == 1) dx -= tw * 0.5f;
     else if (align == 2) dx -= tw;
@@ -1245,27 +1271,22 @@ void App::drawTextShadow(const std::string& text, float x, float y, int size, SD
 
 float App::textWidth(const std::string& text, int size) {
     if (text.empty() || fonts_.empty()) return 0;
-    TTF_Font* font = nullptr;
-    auto it = fonts_.lower_bound(size);
-    if (it == fonts_.end()) font = fonts_.rbegin()->second;
-    else font = it->second;
+    TTF_Font* font = fontFor(size);
     if (!font) return 0;
     int w = 0, h = 0;
     TTF_GetStringSize(font, text.c_str(), text.size(), &w, &h);
-    return float(w);
+    return float(w) / float(renderScale());
 }
 
 SDL_Texture* App::textTexture(const std::string& text, int size, SDL_Color color) {
-    const std::string key = text + "#" + std::to_string(size) + "#" +
+    const int px = std::max(1, int(std::lround(float(size) * float(renderScale()))));
+    const std::string key = text + "#" + std::to_string(px) + "#" +
                             std::to_string(color.r) + "," + std::to_string(color.g) + "," +
                             std::to_string(color.b) + "," + std::to_string(color.a);
     auto it = textCache_.find(key);
     if (it != textCache_.end()) return it->second;
 
-    TTF_Font* font = nullptr;
-    auto fit = fonts_.lower_bound(size);
-    if (fit == fonts_.end()) font = fonts_.rbegin()->second;
-    else font = fit->second;
+    TTF_Font* font = fontFor(size);
     if (!font) return nullptr;
 
     SDL_Surface* surf = TTF_RenderText_Blended(font, text.c_str(), text.size(), color);
@@ -1361,14 +1382,14 @@ std::string App::pieceName(const Piece& p) const {
         return "twocolorredorange";
     case PieceKind::Joker: return "joker";
     case PieceKind::Dynamite: return "dynamite";
-    case PieceKind::Bucket: return "eimer";
+    case PieceKind::PaintBucket: return "eimer";
     case PieceKind::Multiplier:
         if (p.mult == 3) return "3x";
         if (p.mult == 6) return "6x";
         return "9x";
     case PieceKind::Hourglass: return "hourglass";
     case PieceKind::Magnet: return "magnet";
-    case PieceKind::Fan: {
+    case PieceKind::Propeller: {
         // The engine advances bitmap animations at the same ~45.6 ms/step as
         // the 16-step plop (measured 0.73 s); 5 propeller frames = 0.228 s.
         const int frame = reducedMotion_ ? 0 : int(animTime_ / 0.0456f) % 5;
@@ -1700,7 +1721,7 @@ void App::drawGame() {
             if (p.empty()) continue;
             if (game_.moveAnim().active && game_.moveAnim().tx == x && game_.moveAnim().ty == y) continue;
             bool blown = false;
-            for (const FanBlow& b : game_.fanBlows()) {
+            for (const PropellerPush& b : game_.propellerPushes()) {
                 if (b.toX == x && b.toY == y) { blown = true; break; }
             }
             if (blown) continue;
@@ -1735,9 +1756,11 @@ void App::drawGame() {
     // Balls blown by a fan slide to the far end of their line.  The board
     // already contains the destination piece, so it is skipped above and drawn
     // here at the interpolated position.
-    for (const FanBlow& b : game_.fanBlows()) {
+    for (const PropellerPush& b : game_.propellerPushes()) {
         const float u = std::clamp(b.t / std::max(0.001f, b.duration), 0.0f, 1.0f);
-        const float e = 1.0f - (1.0f - u) * (1.0f - u);
+        // TMovingMotor moves at constant speed; the oracle's ball move is
+        // 0.10 s/cell, so the propeller push uses the same linear ramp.
+        const float e = u;
         const float cx = float(b.fromX) + float(b.toX - b.fromX) * e;
         const float cy = float(b.fromY) + float(b.toY - b.fromY) * e;
         drawPiece(b.piece, float(L.boardX) + cx * L.cell,
@@ -1747,7 +1770,7 @@ void App::drawGame() {
     // Normal-ball dissolve: the ball shrinks while the original additive
     // glitzern2 sparkle grows and rotates.  Fireball frames are for dynamite.
     for (const Dissolve& d : game_.dissolves()) {
-        const float u = std::clamp(d.t / 0.65f, 0.0f, 1.0f);
+        const float u = std::clamp(d.t / 0.73f, 0.0f, 1.0f);
         const float px = float(L.boardX + d.x * L.cell);
         const float py = float(L.boardY + d.y * L.cell);
         drawPiece(d.piece, px, py, 1.0f - u);
@@ -2458,6 +2481,22 @@ void App::drawSliders() {
     }
 }
 
+int App::renderScale() const {
+    // Only the launcher and the modal dialogs are rendered at the display's
+    // integer UI scale.  Gameplay stays at native canvas resolution so the
+    // set3 board is never resampled.
+    switch (screen_) {
+    case Screen::Menu:
+    case Screen::Settings:
+    case Screen::Highscores:
+    case Screen::Statistics:
+    case Screen::Help:
+        return std::max(1, uiScale_);
+    default:
+        return 1;
+    }
+}
+
 int App::logicalWidth() const {
     if (screen_ == Screen::Menu) return MW;
     if (screen_ == Screen::Playing || screen_ == Screen::Paused || screen_ == Screen::GameOver) {
@@ -2519,6 +2558,7 @@ bool App::ribbonInset() const {
 }
 
 void App::renderFrame(int w, int h) {
+    SDL_SetRenderScale(renderer_, 1.0f, 1.0f);
     if (ribbonInset()) {
         // Render the untouched native-size canvas into its own target, then
         // composite it below the ribbon.  This keeps the set3 pixel alignment
@@ -2550,10 +2590,12 @@ void App::renderFrame(int w, int h) {
         return;
     }
 
-    ensureFrame(w, h);
+    const int rs = renderScale();
+    ensureFrame(w * rs, h * rs);
     viewW_ = w;
     viewH_ = h;
     SDL_SetRenderTarget(renderer_, frame_);
+    SDL_SetRenderScale(renderer_, float(rs), float(rs));
     SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
     SDL_RenderClear(renderer_);
 
@@ -2572,6 +2614,7 @@ void App::renderFrame(int w, int h) {
 
     if (menuBarVisible()) drawMenuBar();
     drawButtons();
+    SDL_SetRenderScale(renderer_, 1.0f, 1.0f);
 }
 
 void App::presentFrame(int w, int h) {
@@ -2585,9 +2628,11 @@ void App::presentFrame(int w, int h) {
         outH = h;
     }
 
-    const ViewTransform t = computeViewTransform(outW, outH, w, h);
-    const float dstW = float(w) * t.scale;
-    const float dstH = float(h) * t.scale;
+    const int fw = frameWidth();
+    const int fh = frameHeight();
+    const ViewTransform t = computeViewTransform(outW, outH, fw, fh);
+    const float dstW = float(fw) * t.scale;
+    const float dstH = float(fh) * t.scale;
     SDL_FRect dst{t.ox, t.oy, dstW, dstH};
 
     SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
@@ -2604,11 +2649,13 @@ void App::toLogical(float wx, float wy, float& lx, float& ly) const {
     int outW = 0;
     int outH = 0;
     SDL_GetRenderOutputSize(renderer_, &outW, &outH);
-    const int w = logicalWidth();
-    const int h = logicalHeight();
+    const int w = frameWidth();
+    const int h = frameHeight();
     const ViewTransform t = computeViewTransform(outW, outH, w, h);
-    lx = (rx - t.ox) / t.scale;
-    ly = (ry - t.oy) / t.scale;
+    // The frame is the logical layout multiplied by the integer UI scale.
+    const float s = t.scale * float(renderScale());
+    lx = (rx - t.ox) / s;
+    ly = (ry - t.oy) / s;
 }
 
 void App::render() {
@@ -2881,6 +2928,41 @@ int App::rulesTest() {
         g.debugResolve();
         check(g.score() == 0, "all jokers = 0");
     }
+    // A joker directly below an incompatible ball still completes the coloured
+    // run on its other side.  This is the reported 8th-column failure:
+    // red / joker / yellow / yellow / yellow / yellow must dissolve.
+    {
+        Game g; g.start(base()); g.debugClearBoard();
+        g.debugSet(7, 2, reg(0));
+        g.debugSet(7, 3, kind(PieceKind::Joker));
+        for (int y = 4; y <= 7; ++y) g.debugSet(7, y, reg(4));
+        g.debugResolve();
+        check(g.score() == 3, "joker anchors the run below a blocker");
+        check(g.at(7, 3).empty(), "joker above a yellow run is consumed");
+        check(g.at(7, 7).empty(), "yellow run is consumed");
+        check(g.at(7, 2).kind == PieceKind::Regular, "blocker above survives");
+    }
+    // The mirrored case: the joker is at the bottom, the blocker below it.
+    {
+        Game g; g.start(base()); g.debugClearBoard();
+        for (int y = 1; y <= 4; ++y) g.debugSet(2, y, reg(4));
+        g.debugSet(2, 5, kind(PieceKind::Joker));
+        g.debugSet(2, 6, reg(0));
+        g.debugResolve();
+        check(g.score() == 3, "joker below a yellow run clears");
+    }
+    // A joker cannot bridge two unrelated colours: every ball in the run must
+    // fit the coloured anchor ball (TColoredBall::FitsTogetherWith).
+    {
+        Game g; g.start(base()); g.debugClearBoard();
+        g.debugSet(0, 0, reg(0));
+        g.debugSet(1, 0, reg(0));
+        g.debugSet(2, 0, kind(PieceKind::Joker));
+        g.debugSet(3, 0, reg(1));
+        g.debugSet(4, 0, reg(1));
+        g.debugResolve();
+        check(g.score() == 0, "joker does not bridge two colours");
+    }
     // Two-colour red/orange fits a red row.
     {
         Game g; g.start(base()); g.debugClearBoard();
@@ -2930,7 +3012,7 @@ int App::rulesTest() {
     {
         Game g; g.start(base()); g.debugClearBoard();
         for (int x = 1; x < 5; ++x) g.debugSet(x, 0, reg(2));
-        g.debugSet(0, 0, kind(PieceKind::Fan));
+        g.debugSet(0, 0, kind(PieceKind::Propeller));
         g.debugSet(0, 2, reg(1));
         g.debugResolve();
         check(g.at(0, 8).kind == PieceKind::Regular && g.at(0, 8).color == 1,
@@ -2941,7 +3023,7 @@ int App::rulesTest() {
     {
         Game g; g.start(base()); g.debugClearBoard();
         for (int x = 0; x < 4; ++x) g.debugSet(x, 0, reg(2));
-        g.debugSet(4, 0, kind(PieceKind::Bucket));
+        g.debugSet(4, 0, kind(PieceKind::PaintBucket));
         g.debugSet(5, 2, reg(1));
         g.debugSet(8, 8, reg(5));
         g.debugResolve();
@@ -2950,11 +3032,45 @@ int App::rulesTest() {
         check(g.at(8, 8).kind == PieceKind::Regular && g.at(8, 8).color == 5,
               "bucket leaves far ball alone");
     }
+    // Paint bucket repaints exactly the Chebyshev-2 square and excludes the
+    // last regular colour (RandomBallColor = random % (regularColors - 1)).
+    {
+        Game g; g.start(base()); g.debugClearBoard();
+        for (int x = 0; x < 4; ++x) g.debugSet(x, 4, reg(2));
+        g.debugSet(4, 4, kind(PieceKind::PaintBucket));
+        g.debugSet(6, 6, reg(8));            // distance 2: must be repainted
+        g.debugSet(7, 7, reg(8));            // distance 3: must be untouched
+        Piece tw = two(1, 3);                // blue/white
+        g.debugSet(6, 5, tw);                // distance 2: first colour changes
+        g.debugResolve();
+        check(g.at(6, 6).kind == PieceKind::Regular && g.at(6, 6).color != 8,
+              "bucket repaints at Chebyshev distance 2");
+        check(g.at(7, 7).kind == PieceKind::Regular && g.at(7, 7).color == 8,
+              "bucket leaves Chebyshev distance 3 alone");
+        check(g.at(6, 5).kind == PieceKind::TwoColor && g.at(6, 5).color2 == 3,
+              "bucket keeps a two-colour ball's second colour");
+        check(g.at(6, 5).color >= 0 && g.at(6, 5).color <= 7,
+              "bucket colour excludes the last regular colour");
+    }
+    // Dynamite removes two-colour balls that contain the row colour.
+    {
+        Game g; g.start(base()); g.debugClearBoard();
+        for (int x = 1; x < 5; ++x) g.debugSet(x, 0, reg(2));
+        g.debugSet(0, 0, kind(PieceKind::Dynamite));
+        g.debugSet(8, 8, two(2, 6));         // red/orange: removed
+        g.debugSet(8, 7, reg(2));            // red: removed
+        g.debugSet(8, 6, reg(1));            // blue: kept
+        g.debugResolve();
+        check(g.at(8, 8).empty(), "dynamite removes a matching two-colour ball");
+        check(g.at(8, 7).empty(), "dynamite removes a matching regular ball");
+        check(!g.at(8, 6).empty(), "dynamite keeps unrelated colours");
+    }
     // A completed row must not disappear until the moving ball arrives.
     {
         Game g; g.start(base()); g.debugClearBoard();
         for (int x = 1; x < 5; ++x) g.debugSet(x, 0, reg(2));
         g.debugSet(0, 1, reg(2));
+        g.debugSet(8, 8, reg(1)); // sentinel: keep the board non-empty after the clear
         const bool ok = g.move(0, 1, 0, 0);
         check(ok, "deferred move accepted");
         check(g.at(1, 0).kind == PieceKind::Regular, "row stays during move animation");
@@ -3095,7 +3211,7 @@ int App::selfTest() {
                 if (p.kind == PieceKind::Regular && (p.color < 0 || p.color > 8)) ok = false;
                 if (p.kind == PieceKind::TwoColor && (p.color < 0 || p.color > 8 || p.color2 < 0 || p.color2 > 8)) ok = false;
                 if (p.kind == PieceKind::Multiplier && p.mult != 3 && p.mult != 6 && p.mult != 9) ok = false;
-                if (p.kind == PieceKind::Fan && p.movable()) ok = false;
+                if (p.kind == PieceKind::Propeller && p.movable()) ok = false;
             }
         }
         int occupied = 0;

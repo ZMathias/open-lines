@@ -7,12 +7,14 @@ names the evidence needed and the place in the port that would change.
 
 ### Fan trigger
 
-The fan's gameplay effect is `TPropellerJoker__Dissolve` (`0x00419f90`), but
-the generic dissolve loop calls vtable slot `+0x48`, and the fan's `+0x48`
-entry is a no-op. The effect lives at `+0x50`. The port calls it when the fan
-is dissolved, which matches the visible result, but the exact trigger point
-(animation frame, blitter callback, or a second dispatch in the board code) is
-not traced.
+`TPropellerJoker::Dissolve` (`0x00419f90`) scans N/S/NE/SW/E/W/SE/NW, finds
+the first ball with empty space beyond it, and starts a `TMovingMotor` through
+`FUN_00419acc` → `FUN_004899d4` (the `pushmotor` instance).  The motor uses the
+same constant-speed ramp as a normal ball move, so the port uses the measured
+0.10 s/cell and linear interpolation.  The effect lives at vtable `+0x50`, not
+the generic dissolve slot `+0x48`; the exact callback that invokes `+0x50`
+(animation frame vs board dispatch) is still not traced, but the visible
+behaviour and timing now match.
 
 **Next step:** set a breakpoint on `0x00419f90` in the original and dissolve a
 fan; inspect the call stack.

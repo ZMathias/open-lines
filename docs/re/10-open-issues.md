@@ -271,8 +271,9 @@ the set3 width is odd.
 ## 4. Custom Win95 menu bar and ugly escape/pause menu
 
 > **Resolution:** the Win95 chrome was removed at `616fdff`; the current UI is
-> a rendered 44 px ribbon above the untouched canvas plus a launcher.  A native
-> Win32/macOS menu is now optional, not required.
+> a rendered 44 px ribbon above the untouched canvas plus a launcher.  Native
+> Win32/macOS menus are dropped by request; the rendered ribbon is the only
+> menu surface on every platform.
 
 ### Symptom
 
@@ -428,3 +429,63 @@ Notes:
 After each change: rebuild, run `--selftest`, `--rules-test`, and compare the
 set3 static regions with `tools/oracle/compare.py` to ensure the pixel-perfect
 canvas is not regressed.
+
+---
+
+## 7. Latest pass — matching, jokers, and proportional UI
+
+### 7.1 Line clears with a joker behind a blocker
+
+Reported case: `red / joker / yellow / yellow / yellow / yellow` in one column
+did not dissolve.  `TAbstractBoard::SearchAndDissolveRow` (`0x0051731c`) starts
+at every ball, so the four yellows anchor the joker and clear.  The port used a
+left-to-right maximal-run scan that absorbed the joker into the dead red run.
+`Game::collectDissolvedStructures` now performs the anchored walk, deduplicates
+identical structures, and requires a coloured anchor (so all-joker rows are
+still invalid).  Regression tests cover both orientations and the
+"joker does not bridge two unrelated colours" rule.
+
+### 7.2 Joker animations
+
+Mapped from `Blue Star_Set3.als` and the binary:
+
+* spawn plop: 16 steps, scale 100→1000, 0.73 s measured;
+* propeller idle: `set3_propeller_active.jpg`, 5 frames, 45.6 ms/frame;
+* dissolve sparkle: `set3_sfx0part1/part2` on `glitzern2`, 12+12 steps,
+  additive, rotation 0→83→166°;
+* dynamite: `set3_explosion0..13`, 14 frames ≈ 0.64 s, one per removed ball;
+* propeller push: `TMovingMotor` (`pushmotor`), same 0.10 s/cell constant-speed
+  ramp as a normal move;
+* paint bucket: 5×5 Chebyshev repaint, first colour only, `random % (colors-1)`,
+  then a full re-scan so the repaint can chain.
+
+### 7.3 Proportional UI
+
+The launcher and modal dialogs now render at an integer UI scale
+(`uiScale_ = min(usableW/650, usableH/490)`, capped at 4) and rasterise the UI
+font at that scale, so text is native-resolution instead of an upscaled bitmap.
+At 1920×1080 the launcher is 1300×980; at 3840×2160 it is 2600×1960.  The game
+canvas is untouched: it keeps native set3 size and is presented with an integer
+nearest-neighbour transform.  `toLogical()` divides by both the present scale
+and the UI scale so clicks remain correct.
+
+### 7.4 Native menus
+
+Dropped by request.  The rendered ribbon is the only menu surface on every
+platform; no Win32/macOS menu layer will be added.
+
+### 7.5 Persistent original-name mapping
+
+The port now uses the original names for the mapped features:
+
+| Original | Port |
+| --- | --- |
+| `TDissolvedStructure` | `DissolvedStructure` |
+| `SearchAndDissolveRow` | `Game::searchAndDissolveRows` |
+| `DissolveAndCollectBall` | `Game::collectDissolvedStructures` |
+| `GetMostFrequentColor` | `Game::getMostFrequentColor` |
+| `TPaintBucketJoker::SetState` | `Game::paintBucketSetState` |
+| `TPropellerJoker::Dissolve` | `Game::propellerDissolve` |
+| `TFivepLevel::RandomBallColor` | `Game::randomBallColor` |
+| `TPropellerJoker` | `PieceKind::Propeller` |
+| `TPaintBucketJoker` | `PieceKind::PaintBucket` |
