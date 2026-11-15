@@ -171,6 +171,7 @@ private:
 
     Piece spawnPiece();
     void fillPreview(int count);
+    bool bfsReach(int fx, int fy, int tx, int ty) const;
     void placeStartBalls();
     void placeOnRandomEmpty(const Piece& p);
     void resetSchedule();
@@ -229,4 +230,10 @@ private:
     OriginalRng rng_;
     uint32_t seed_ = 1;
     float timeAccum_ = 0;
+
+    // The original floods a fixed 9x9 board; keep the BFS scratch here so a
+    // hover preview does not allocate a queue and two grids every frame.
+    mutable std::array<uint8_t, N * N> bfsSeen_{};
+    mutable std::array<int8_t, N * N> bfsPrev_{};
+    mutable std::array<Cell, N * N> bfsQueue_{};
 };

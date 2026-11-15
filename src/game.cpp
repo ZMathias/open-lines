@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <istream>
 #include <ostream>
-#include <queue>
 #include <random>
 #include <set>
 #include <utility>
@@ -253,60 +252,54 @@ void Game::spawnAndRefill() {
     fillPreview(count);
 }
 
-std::vector<Cell> Game::findPath(int fx, int fy, int tx, int ty) const {
-    if (fx < 0 || fy < 0 || tx < 0 || ty < 0 || fx >= N || fy >= N || tx >= N || ty >= N) return {};
-    if (fx == tx && fy == ty) return {};
+bool Game::bfsReach(int fx, int fy, int tx, int ty) const {
+    if (fx < 0 || fy < 0 || tx < 0 || ty < 0 || fx >= N || fy >= N || tx >= N || ty >= N) return false;
+    if (fx == tx && fy == ty) return false;
     const Piece& source = board_[fy][fx];
-    if (source.empty() || !source.movable()) return {};
-    if (!board_[ty][tx].empty()) return {};
+    if (source.empty() || !source.movable()) return false;
+    if (!board_[ty][tx].empty()) return false;
 
     // The original game floods the connected empty fields and reconstructs the
-    // shortest path. 4-connected, no diagonals.
+    // shortest path. 4-connected, no diagonals.  The scratch arrays live on the
+    // game object, so a per-frame hover check performs no heap work.
     static const int dx[4] = {0, 1, 0, -1}; // N, E, S, W
     static const int dy[4] = {-1, 0, 1, 0};
 
-    bool seen[N][N] = {};
-    int prevX[N][N] = {};
-    int prevY[N][N] = {};
-    for (int y = 0; y < N; ++y)
-        for (int x = 0; x < N; ++x) { prevX[y][x] = -1; prevY[y][x] = -1; }
+    bfsSeen_.fill(0);
+    int head = 0;
+    int tail = 0;
+    const int sourceIndex = fy * N + fx;
+    bfsSeen_[sourceIndex] = 1;
+    bfsPrev_[sourceIndex] = -1;
+    bfsQueue_[tail++] = {fx, fy};
 
-    std::queue<Cell> queue;
-    seen[fy][fx] = true;
-    prevX[fy][fx] = fx;
-    prevY[fy][fx] = fy;
-    queue.push({fx, fy});
-
-    while (!queue.empty()) {
-        const Cell c = queue.front();
-        queue.pop();
-        if (c.x == tx && c.y == ty) break;
+    while (head < tail) {
+        const Cell c = bfsQueue_[head++];
+        if (c.x == tx && c.y == ty) return true;
         for (int d = 0; d < 4; ++d) {
             const int nx = c.x + dx[d];
             const int ny = c.y + dy[d];
             if (nx < 0 || ny < 0 || nx >= N || ny >= N) continue;
-            if (seen[ny][nx]) continue;
-            if (!board_[ny][nx].empty()) continue;
-            seen[ny][nx] = true;
-            prevX[ny][nx] = c.x;
-            prevY[ny][nx] = c.y;
-            queue.push({nx, ny});
+            const int ni = ny * N + nx;
+            if (bfsSeen_[ni] || !board_[ny][nx].empty()) continue;
+            bfsSeen_[ni] = 1;
+            bfsPrev_[ni] = int8_t(c.y * N + c.x);
+            bfsQueue_[tail++] = {nx, ny};
         }
     }
+    return false;
+}
 
-    if (!seen[ty][tx]) return {};
+std::vector<Cell> Game::findPath(int fx, int fy, int tx, int ty) const {
+    if (!bfsReach(fx, fy, tx, ty)) return {};
 
     std::vector<Cell> path;
-    int x = tx, y = ty;
-    while (x != fx || y != fy) {
-        path.push_back({x, y});
-        const int px = prevX[y][x];
-        const int py = prevY[y][x];
-        if (px < 0 || py < 0) return {};
-        x = px;
-        y = py;
+    path.reserve(16);
+    int index = ty * N + tx;
+    while (index >= 0) {
+        path.push_back({index % N, index / N});
+        index = bfsPrev_[index];
     }
-    path.push_back({fx, fy});
     std::reverse(path.begin(), path.end());
     return path;
 }
@@ -319,29 +312,31 @@ std::vector<Cell> Game::reachableCells(int fx, int fy) const {
 
     static const int dx[4] = {0, 1, 0, -1};
     static const int dy[4] = {-1, 0, 1, 0};
-    bool seen[N][N] = {};
-    std::queue<Cell> queue;
-    seen[fy][fx] = true;
-    queue.push({fx, fy});
+    bfsSeen_.fill(0);
+    int head = 0;
+    int tail = 0;
+    const int sourceIndex = fy * N + fx;
+    bfsSeen_[sourceIndex] = 1;
+    bfsQueue_[tail++] = {fx, fy};
 
-    while (!queue.empty()) {
-        const Cell c = queue.front();
-        queue.pop();
+    while (head < tail) {
+        const Cell c = bfsQueue_[head++];
         for (int d = 0; d < 4; ++d) {
             const int nx = c.x + dx[d];
             const int ny = c.y + dy[d];
             if (nx < 0 || ny < 0 || nx >= N || ny >= N) continue;
-            if (seen[ny][nx] || !board_[ny][nx].empty()) continue;
-            seen[ny][nx] = true;
+            const int ni = ny * N + nx;
+            if (bfsSeen_[ni] || !board_[ny][nx].empty()) continue;
+            bfsSeen_[ni] = 1;
             result.push_back({nx, ny});
-            queue.push({nx, ny});
+            bfsQueue_[tail++] = {nx, ny};
         }
     }
     return result;
 }
 
 bool Game::canMove(int fx, int fy, int tx, int ty) const {
-    return findPath(fx, fy, tx, ty).size() >= 2;
+    return bfsReach(fx, fy, tx, ty);
 }
 
 std::vector<DissolvedStructure> Game::collectDissolvedStructures() const {

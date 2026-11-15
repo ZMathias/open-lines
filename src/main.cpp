@@ -227,6 +227,23 @@ ViewTransform computeViewTransform(int outW, int outH, int w, int h) {
 
 } // namespace
 
+// Resolved sprites for the current graphics set.  Building these names once at
+// load time keeps the 81-cell board draw free of per-ball string and map work.
+struct SpriteCache {
+    Sprite regular[9];
+    Sprite twoColor[3];
+    Sprite multiplier[3];
+    Sprite propeller[5];
+    Sprite explosion[14];
+    Sprite joker;
+    Sprite dynamite;
+    Sprite paintBucket;
+    Sprite hourglass;
+    Sprite magnet;
+    Sprite empty;
+    Sprite title;
+};
+
 class App {
 public:
     bool init(const std::string& cliData, bool fullscreen, bool mute);
@@ -313,7 +330,8 @@ private:
     float bitmapHeight(const std::string& text, float scale);
     float textWidth(const std::string& text, int size);
     SDL_Texture* textTexture(const std::string& text, int size, SDL_Color color);
-    std::string pieceName(const Piece& p) const;
+    void buildSpriteCache();
+    const Sprite* pieceSprite(const Piece& p) const;
     bool cellAt(float mx, float my, int& cx, int& cy) const;
     void handleClick(float mx, float my);
     void handleBoardClick(float mx, float my);
@@ -347,6 +365,7 @@ private:
     int viewW_ = LW;
     int viewH_ = LH;
     Assets assets_;
+    SpriteCache sprites_;
     Audio audio_;
     std::vector<LevelData> levels_;
     Game game_;
@@ -449,6 +468,7 @@ bool App::init(const std::string& cliData, bool fullscreen, bool mute) {
 
     std::string assetError;
     assets_.load(renderer_, dataDir_, &assetError, maxDisplayW_, maxDisplayH_, preferredSet_);
+    buildSpriteCache();
     statusMessage_ = assetError;
     if (dataDir_.empty()) {
         statusMessage_ = "Original Arcade Lines data not found. Using placeholder art and built-in mode parameters.";
@@ -475,6 +495,7 @@ bool App::init(const std::string& cliData, bool fullscreen, bool mute) {
     if (preferredSet_ != 0 && preferredSet_ != assets_.layout().sizeSet) {
         audio_.shutdown();
         assets_.load(renderer_, dataDir_, &assetError, maxDisplayW_, maxDisplayH_, preferredSet_);
+        buildSpriteCache();
         statusMessage_ = assetError;
         audio_.init(assets_);
     }
@@ -696,6 +717,7 @@ void App::setGraphicsSize(int set) {
     audio_.shutdown();
     std::string err;
     assets_.load(renderer_, dataDir_, &err, maxDisplayW_, maxDisplayH_, set);
+    buildSpriteCache();
     statusMessage_ = err;
     audio_.init(assets_);
     applySettings();
@@ -1367,46 +1389,62 @@ void App::drawBitmapTextOutlined(const std::string& text, float x, float y, floa
     drawBitmapText(text, x, y, scale, fill);
 }
 
-std::string App::pieceName(const Piece& p) const {
+void App::buildSpriteCache() {
     // Original colour order: 0 black, 1 blue, 2 red, 3 white, 4 yellow,
     // 5 green, 6 orange, 7 lblue, 8 purple.
     static const char* regular[9] = {
         "black", "blue", "red", "white", "yellow",
         "green", "orange", "lblue", "purple"
     };
+    for (int i = 0; i < 9; ++i) sprites_.regular[i] = assets_.sprite(regular[i]);
+    sprites_.twoColor[0] = assets_.sprite("twocolorbluewhite");
+    sprites_.twoColor[1] = assets_.sprite("twocolorredorange");
+    sprites_.twoColor[2] = assets_.sprite("twocolorgreenyellow");
+    sprites_.multiplier[0] = assets_.sprite("3x");
+    sprites_.multiplier[1] = assets_.sprite("6x");
+    sprites_.multiplier[2] = assets_.sprite("9x");
+    // The engine advances bitmap animations at ~45.6 ms/step; five propeller
+    // frames cover 0.228 s and the explosion uses fourteen frames.
+    for (int i = 0; i < 5; ++i) sprites_.propeller[i] = assets_.sprite("propeller" + std::to_string(i));
+    for (int i = 0; i < 14; ++i) sprites_.explosion[i] = assets_.sprite("explosion" + std::to_string(i));
+    sprites_.joker = assets_.sprite("joker");
+    sprites_.dynamite = assets_.sprite("dynamite");
+    sprites_.paintBucket = assets_.sprite("eimer");
+    sprites_.hourglass = assets_.sprite("hourglass");
+    sprites_.magnet = assets_.sprite("magnet");
+    sprites_.empty = assets_.sprite("empty");
+    sprites_.title = assets_.sprite("title0");
+}
+
+const Sprite* App::pieceSprite(const Piece& p) const {
     switch (p.kind) {
     case PieceKind::Regular:
-        return regular[std::clamp(p.color, 0, 8)];
+        return &sprites_.regular[std::clamp(p.color, 0, 8)];
     case PieceKind::TwoColor:
-        if (p.color == 1 && p.color2 == 3) return "twocolorbluewhite";
-        if (p.color == 2 && p.color2 == 6) return "twocolorredorange";
-        if (p.color == 5 && p.color2 == 4) return "twocolorgreenyellow";
-        return "twocolorredorange";
-    case PieceKind::Joker: return "joker";
-    case PieceKind::Dynamite: return "dynamite";
-    case PieceKind::PaintBucket: return "eimer";
+        if (p.color == 1 && p.color2 == 3) return &sprites_.twoColor[0];
+        if (p.color == 5 && p.color2 == 4) return &sprites_.twoColor[2];
+        return &sprites_.twoColor[1];
+    case PieceKind::Joker: return &sprites_.joker;
+    case PieceKind::Dynamite: return &sprites_.dynamite;
+    case PieceKind::PaintBucket: return &sprites_.paintBucket;
     case PieceKind::Multiplier:
-        if (p.mult == 3) return "3x";
-        if (p.mult == 6) return "6x";
-        return "9x";
-    case PieceKind::Hourglass: return "hourglass";
-    case PieceKind::Magnet: return "magnet";
+        if (p.mult == 3) return &sprites_.multiplier[0];
+        if (p.mult == 6) return &sprites_.multiplier[1];
+        return &sprites_.multiplier[2];
+    case PieceKind::Hourglass: return &sprites_.hourglass;
+    case PieceKind::Magnet: return &sprites_.magnet;
     case PieceKind::Propeller: {
-        // The engine advances bitmap animations at the same ~45.6 ms/step as
-        // the 16-step plop (measured 0.73 s); 5 propeller frames = 0.228 s.
         const int frame = reducedMotion_ ? 0 : int(animTime_ / 0.0456f) % 5;
-        return "propeller" + std::to_string(frame);
+        return &sprites_.propeller[frame];
     }
-    default: return {};
+    default: return nullptr;
     }
 }
 
 void App::drawPiece(const Piece& p, float x, float y, float scale) {
     if (p.empty()) return;
-    const std::string name = pieceName(p);
-    if (name.empty()) return;
-    Sprite s = assets_.sprite(name);
-    if (!s.valid) {
+    const Sprite* s = pieceSprite(p);
+    if (!s || !s->valid) {
         const float cell = float(assets_.layout().cell);
         SDL_FRect r{x + cell * 0.12f, y + cell * 0.12f, cell * 0.76f, cell * 0.76f};
         SDL_SetRenderDrawColor(renderer_, 200, 200, 200, 220);
@@ -1418,7 +1456,7 @@ void App::drawPiece(const Piece& p, float x, float y, float scale) {
     const float ox = x + (cell - w) * 0.5f;
     const float oy = y + (cell - w) * 0.5f;
     SDL_FRect dst{ox, oy, w, w};
-    SDL_RenderTexture(renderer_, assets_.textureFor(s), &s.src, &dst);
+    SDL_RenderTexture(renderer_, assets_.textureFor(*s), &s->src, &dst);
 
     if (colorblind_ && (p.kind == PieceKind::Regular || p.kind == PieceKind::TwoColor)) {
         static const char* letters[9] = {"K", "B", "R", "W", "Y", "G", "O", "L", "P"};
@@ -1687,7 +1725,7 @@ void App::drawGame() {
 
     // Empty cells / board grid. The original empty-cell sprite is opaque and
     // covers the layout sheet that the background texture contains.
-    const Sprite empty = assets_.sprite("empty");
+    const Sprite& empty = sprites_.empty;
     for (int y = 0; y < Game::N; ++y) {
         for (int x = 0; x < Game::N; ++x) {
             SDL_FRect r{float(L.boardX + x * L.cell), float(L.boardY + y * L.cell),
@@ -1802,7 +1840,7 @@ void App::drawGame() {
         SDL_SetTextureBlendMode(assets_.ballAtlas(), SDL_BLENDMODE_ADD);
         for (const Explosion& e : game_.explosions()) {
             const int frame = std::clamp(int(e.t / 0.64f * 14.0f), 0, 13);
-            Sprite s = assets_.sprite("explosion" + std::to_string(frame));
+            const Sprite& s = sprites_.explosion[frame];
             if (!s.valid || !assets_.textureFor(s)) continue;
             SDL_FRect dst{float(L.boardX + e.x * L.cell), float(L.boardY + e.y * L.cell),
                           float(L.cell), float(L.cell)};
@@ -1823,7 +1861,7 @@ void App::drawGame() {
 
     // Original title lettering, positioned by the .als layout. The sheet has
     // no title of its own; the title sprite carries its own soft shadow.
-    Sprite title = assets_.sprite("title0");
+    const Sprite& title = sprites_.title;
     if (title.valid && assets_.titleTexture()) {
         SDL_FRect dst{float(L.titleX), float(L.titleY), title.src.w, title.src.h};
         SDL_RenderTexture(renderer_, assets_.titleTexture(), &title.src, &dst);

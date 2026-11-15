@@ -81,20 +81,27 @@ present for layout fidelity; their deeper behaviour is still approximate.
 
 ## 4. RNG
 
-- [ ] Replace `std::mt19937` with xoshiro256** (or PCG64) in `src/rng.h`.
-- [ ] Seed from OS entropy (`std::random_device`) mixed with a high-resolution
-      clock and process ID; keep a deterministic `seed(uint64_t)` path.
-- [ ] Replace `std::uniform_int_distribution` with a custom bounded draw so
-      sequences are identical across standard libraries.
-- [ ] Store the 32-byte RNG state in undo snapshots.
-- [ ] Add tests: same seed -> identical games; different entropy seeds differ.
+- [x] Reproduce the original generator: the compiler runtime's 32-bit LCG
+      (`state = state * 0x015A4E35 + 1`, result `(state >> 16) & 0x7FFF`).
+- [x] Match `srand`: store the seed and advance once. Seed from OS entropy at
+      process start, as the original seeds from the clock; `setSeed` stays
+      deterministic for tests and screenshots.
+- [x] Use plain modulo bounded draws (`rand() % n`), matching every original
+      call site.
+- [x] Store the 32-bit RNG state in undo snapshots and in the save file.
+- [x] Tests: known sequence, same seed -> identical start board, save/load
+      round trip preserves the sequence.
 
 ## 5. Implementation quality
 
 - [ ] Audio callback: preallocate mix buffers and remove allocations/mutex
       from the real-time callback.
-- [ ] Path preview: use fixed 9x9 arrays and a reusable BFS buffer.
-- [ ] Cache sprite pointers instead of building strings/map lookups per frame.
+- [x] Path preview: use fixed 9x9 arrays and a reusable BFS buffer.  Hover and
+      reachability checks now share scratch arrays on `Game`; `canMove` does
+      not build a path vector.
+- [x] Cache sprite pointers instead of building strings/map lookups per frame.
+      Piece, empty-cell, title, propeller, and explosion sprites are resolved
+      once after each graphics-set load.
 - [x] Use `SDL_GetPerformanceCounter` and a fixed timestep for game logic.
       Logic and animations now step at 120 Hz; rendering is decoupled, and a
       stalled frame is capped at 250 ms so the accumulator cannot spiral.
