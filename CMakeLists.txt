@@ -49,3 +49,12 @@ endif()
 
 install(TARGETS arcade-lines RUNTIME DESTINATION bin)
 install(DIRECTORY assets/fonts DESTINATION share/arcade-lines OPTIONAL)
+
+include(CTest)
+if(BUILD_TESTING)
+    add_test(NAME rules COMMAND arcade-lines --rules-test)
+    add_test(NAME selftest COMMAND arcade-lines --selftest)
+    set_tests_properties(rules selftest PROPERTIES
+        ENVIRONMENT "SDL_VIDEODRIVER=dummy"
+        TIMEOUT 180)
+endif()

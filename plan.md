@@ -46,11 +46,12 @@ title, and buttons land exactly on their `.als` rectangles.
 ## 2. Gameplay HUD and feel
 
 - [x] Draw the set3 background at 1:1.
-- [ ] Draw the exact `.als` HUD: score caption + number, preview caption +
+- [x] Draw the exact `.als` HUD: score caption + number, preview caption +
       balls, time caption + number, time bewell, undo caption/count, sound and
-      music buttons, title.
+      music buttons, title.  Captions are blitted from the layout sheet at
+      their native rectangles; numbers use the bitmap font.
 - [x] Remove the modern `Undo`, `Pause`, `Menu`, `SFX`, and `Music` buttons.
-- [ ] Use the original sound/music button sprites as clickable hotspots and
+- [x] Use the original sound/music button sprites as clickable hotspots and
       keep keyboard shortcuts.
 - [x] Use `set3_empty` and `set3_emptyhigh` for the board and path highlight.
 - [x] Add the 14-frame explosion animation and a sliding fan blow.
@@ -108,20 +109,22 @@ present for layout fidelity; their deeper behaviour is still approximate.
 - [x] Use `SDL_GetPerformanceCounter` and a fixed timestep for game logic.
       Logic and animations now step at 120 Hz; rendering is decoupled, and a
       stalled frame is capped at 250 ms so the accumulator cannot spiral.
-- [ ] Makefile: add `-MMD -MP` dependency tracking and a `make test` target.
-- [ ] CMake/CTest and CI: run `--rules-test` and `--selftest` on all platforms.
+- [x] Makefile: add `-MMD -MP` dependency tracking and a `make test` target.
+- [x] CMake/CTest and CI: run `--rules-test` and `--selftest` on all platforms.
+      CTest registers both headless tests with `SDL_VIDEODRIVER=dummy`.
 - [ ] Split `main.cpp` into `app`, `render`, `hud`, `menu`, and `skin` units.
 
 ## 6. Verification and milestones
 
-- [ ] Screenshots: menu, mode select, gameplay, settings, highscores, help,
-      time mode.
+- [x] Screenshots: menu, mode select, gameplay, settings, highscores, help,
+      time mode.  `--screenshot --screen ...` covers each screen at any
+      display size.
 - [x] `--rules-test`: scoring, specials, fan one-ball/first-direction/no-room,
       undo, dynamite row balls, RNG reproducibility, statistics counters and
       undo restore.
-- [ ] `--rules-test`: RNG reproducibility (after the RNG replacement).
-- [ ] `--selftest`: passes with set1 and set3.
-- [ ] Commit and tag the pass, e.g. `m5-fidelity`.
+- [x] `--rules-test`: RNG reproducibility (after the RNG replacement).
+- [x] `--selftest`: passes with set1 and set3.
+- [x] Commit and tag the pass.
 
 ## Known limits
 
