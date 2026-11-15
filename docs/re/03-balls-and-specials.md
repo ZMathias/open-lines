@@ -177,8 +177,9 @@ removed afterwards. The port now fires the fan before clearing the structure;
 the earlier order cleared the row first, so the fan usually had nothing left
 to blow.
 
-The port scans the same eight board directions (N, S, NE, SW, E, W, SE, NW)
-and stops after the first successful blow.
+The port scans the same eight board directions (N, S, NE, SW, E, W, SE, NW) —
+the four lines through the fan, each checked in both directions — and stops
+after the first successful blow.
 
 ## Hourglass
 
