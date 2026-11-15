@@ -95,8 +95,10 @@ present for layout fidelity; their deeper behaviour is still approximate.
 
 ## 5. Implementation quality
 
-- [ ] Audio callback: preallocate mix buffers and remove allocations/mutex
-      from the real-time callback.
+- [x] Audio callback: preallocate mix buffers and remove allocations/mutex
+      from the real-time callback.  Play requests now cross a fixed SPSC ring;
+      the callback drains into a fixed voice table and mixes in 2048-frame
+      chunks with no heap work or locking.
 - [x] Path preview: use fixed 9x9 arrays and a reusable BFS buffer.  Hover and
       reachability checks now share scratch arrays on `Game`; `canMove` does
       not build a path vector.

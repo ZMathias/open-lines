@@ -3,11 +3,11 @@
 
 #include <libopenmpt/libopenmpt.hpp>
 
+#include <array>
 #include <atomic>
+#include <cstdint>
 #include <memory>
-#include <mutex>
 #include <string>
-#include <vector>
 
 class Audio {
 public:
@@ -26,20 +26,43 @@ public:
     bool hasMusic() const { return music_ != nullptr; }
 
 private:
+    // The audio callback must not allocate or take a lock.  Gameplay pushes
+    // short play requests through a single-producer/single-consumer ring; the
+    // callback drains them into a fixed voice table and mixes into a
+    // preallocated scratch buffer.
+    static constexpr int kMaxVoices = 64;
+    static constexpr int kRequestCapacity = 128; // power of two
+    static constexpr int kMixFrames = 2048;
+
     struct Voice {
         const SoundData* sound = nullptr;
         double pos = 0;
         float volume = 1.0f;
     };
 
+    struct PlayRequest {
+        const SoundData* sound = nullptr;
+        float volume = 1.0f;
+    };
+
     static void SDLCALL callback(void* userdata, SDL_AudioStream* stream, int additional, int total);
+    void drainRequests();
     void mix(float* out, int frames);
 
     SDL_AudioStream* stream_ = nullptr;
     const Assets* assets_ = nullptr;
     std::unique_ptr<openmpt::module> music_;
-    std::vector<Voice> voices_;
-    std::mutex mutex_;
+
+    // Owned by the audio thread.
+    std::array<Voice, kMaxVoices> voices_{};
+    int voiceCount_ = 0;
+    std::array<float, kMixFrames * 2> mixBuffer_{};
+
+    // SPSC ring written by play(), drained by the callback.
+    std::array<PlayRequest, kRequestCapacity> requests_{};
+    std::atomic<uint32_t> requestWrite_{0};
+    std::atomic<uint32_t> requestRead_{0};
+
     std::atomic<float> musicVolume_{0.55f};
     std::atomic<float> sfxVolume_{0.85f};
     std::atomic<bool> musicHeard_{false};
