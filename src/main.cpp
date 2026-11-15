@@ -298,27 +298,19 @@ private:
     int logicalWidth() const;
     int logicalHeight() const;
     float renderScale() const;
-    int gameScale() const;
+    float ribbonScale() const;
     int frameWidth() const {
-        if (screen_ == Screen::Menu || screen_ == Screen::Settings ||
-            screen_ == Screen::Highscores || screen_ == Screen::Statistics ||
-            screen_ == Screen::Help) {
-            int outW = 0;
-            int outH = 0;
-            if (renderer_) SDL_GetRenderOutputSize(renderer_, &outW, &outH);
-            if (outW > 0) return outW;
-        }
+        int outW = 0;
+        int outH = 0;
+        if (renderer_) SDL_GetRenderOutputSize(renderer_, &outW, &outH);
+        if (outW > 0) return outW;
         return int(std::lround(float(logicalWidth()) * renderScale()));
     }
     int frameHeight() const {
-        if (screen_ == Screen::Menu || screen_ == Screen::Settings ||
-            screen_ == Screen::Highscores || screen_ == Screen::Statistics ||
-            screen_ == Screen::Help) {
-            int outW = 0;
-            int outH = 0;
-            if (renderer_) SDL_GetRenderOutputSize(renderer_, &outW, &outH);
-            if (outH > 0) return outH;
-        }
+        int outW = 0;
+        int outH = 0;
+        if (renderer_) SDL_GetRenderOutputSize(renderer_, &outW, &outH);
+        if (outH > 0) return outH;
         return int(std::lround(float(logicalHeight()) * renderScale()));
     }
     TTF_Font* fontFor(int size);
@@ -403,6 +395,11 @@ private:
     int pathLayerH_ = 0;
     int viewW_ = LW;
     int viewH_ = LH;
+    // The game canvas is presented at native size, centred below the ribbon.
+    // These are output pixels, used by toLogical() and renderFrame().
+    int gameOriginX_ = 0;
+    int gameOriginY_ = 0;
+    float textScale_ = 1.0f;
     Assets assets_;
     SpriteCache sprites_;
     Audio audio_;
@@ -1016,11 +1013,15 @@ void App::buildUI() {
         // paused; Esc resumes.
         break;
     case Screen::GameOver: {
-        const int vw = logicalWidth();
-        const float bw = 220.0f;
-        addButton((vw - bw) / 2.0f, 500.0f, bw, 38.0f, "New Game", 500, 16);
-        addButton((vw - bw) / 2.0f, 550.0f, bw, 38.0f, "Highscores", 502, 16);
-        addButton((vw - bw) / 2.0f, 600.0f, bw, 38.0f, "Main Menu", 501, 16);
+        const int vw = assets_.layout().backgroundW;
+        const int vh = assets_.layout().backgroundH;
+        const float bw = float(vw) * 0.35f;
+        const float bh = std::max(20.0f, float(vh) * 0.050f);
+        const float bx = (float(vw) - bw) * 0.5f;
+        const int size = std::max(10, int(std::lround(float(vh) * 0.018f)));
+        addButton(bx, float(vh) * 0.52f, bw, bh, "New Game", 500, size);
+        addButton(bx, float(vh) * 0.60f, bw, bh, "Highscores", 502, size);
+        addButton(bx, float(vh) * 0.68f, bw, bh, "Main Menu", 501, size);
         break;
     }
     case Screen::Settings: {
@@ -1323,7 +1324,7 @@ void App::drawMenuOrb(const char* sprite, float x, float y, float size, Uint8 al
 }
 
 TTF_Font* App::fontFor(int size) {
-    const int px = std::max(1, int(std::lround(float(size) * float(renderScale()))));
+    const int px = std::max(1, int(std::lround(float(size) * textScale_)));
     auto it = fonts_.find(px);
     if (it != fonts_.end()) return it->second;
     if (fontPath_.empty()) return nullptr;
@@ -1341,7 +1342,7 @@ void App::drawText(const std::string& text, float x, float y, int size, SDL_Colo
     // Text is rasterised at the UI scale, then drawn in logical units so the
     // renderer scale maps it back to native pixels 1:1.  Upscaling a small
     // texture with NEAREST is what made the old menu look pixelated.
-    const float inv = 1.0f / float(renderScale());
+    const float inv = 1.0f / textScale_;
     float tw = 0, th = 0;
     SDL_GetTextureSize(tex, &tw, &th);
     tw *= inv;
@@ -1364,11 +1365,11 @@ float App::textWidth(const std::string& text, int size) {
     if (!font) return 0;
     int w = 0, h = 0;
     TTF_GetStringSize(font, text.c_str(), text.size(), &w, &h);
-    return float(w) / float(renderScale());
+    return float(w) / textScale_;
 }
 
 SDL_Texture* App::textTexture(const std::string& text, int size, SDL_Color color) {
-    const int px = std::max(1, int(std::lround(float(size) * float(renderScale()))));
+    const int px = std::max(1, int(std::lround(float(size) * textScale_)));
     const std::string key = text + "#" + std::to_string(px) + "#" +
                             std::to_string(color.r) + "," + std::to_string(color.g) + "," +
                             std::to_string(color.b) + "," + std::to_string(color.a);
@@ -2473,13 +2474,15 @@ void App::drawPaused() {
     SDL_FRect overlay{0, 0, float(viewW_), float(viewH_)};
     SDL_RenderFillRect(renderer_, &overlay);
 
+    const float k = float(viewH_) / 890.0f;
     const float cx = float(viewW_) * 0.5f;
     const float cy = float(viewH_) * 0.42f;
-    drawTextShadow("PAUSED", cx, cy - 54.0f, 40, SDL_Color{235, 245, 255, 255}, 1);
-    drawText("Score " + std::to_string(game_.score()), cx, cy + 6.0f, 20,
-             SDL_Color{255, 225, 120, 255}, 1);
-    drawText("Esc resumes  ·  use the menu for options", cx, cy + 44.0f, 14,
-             SDL_Color{180, 195, 215, 235}, 1);
+    drawTextShadow("PAUSED", cx, cy - 54.0f * k,
+                   std::max(16, int(40.0f * k)), SDL_Color{235, 245, 255, 255}, 1);
+    drawText("Score " + std::to_string(game_.score()), cx, cy + 6.0f * k,
+             std::max(11, int(20.0f * k)), SDL_Color{255, 225, 120, 255}, 1);
+    drawText("Esc resumes  ·  use the menu for options", cx, cy + 44.0f * k,
+             std::max(8, int(14.0f * k)), SDL_Color{180, 195, 215, 235}, 1);
 }
 
 void App::drawGameOver() {
@@ -2487,11 +2490,13 @@ void App::drawGameOver() {
     SDL_FRect overlay{0, 0, float(viewW_), float(viewH_)};
     SDL_RenderFillRect(renderer_, &overlay);
     const float cx = float(viewW_) * 0.5f;
-    drawTextShadow("GAME OVER", cx, 190.0f, 42, SDL_Color{255, 120, 100, 255}, 1);
-    drawText("Score " + std::to_string(game_.score()), cx, 260.0f, 22,
-             SDL_Color{255, 255, 255, 255}, 1);
-    drawText("Best " + std::to_string(bestScore(game_.level().handle)), cx, 296.0f, 16,
-             SDL_Color{255, 225, 120, 255}, 1);
+    const float h = float(viewH_);
+    drawTextShadow("GAME OVER", cx, h * 0.20f,
+                   std::max(18, int(h * 0.047f)), SDL_Color{255, 120, 100, 255}, 1);
+    drawText("Score " + std::to_string(game_.score()), cx, h * 0.32f,
+             std::max(11, int(h * 0.025f)), SDL_Color{255, 255, 255, 255}, 1);
+    drawText("Best " + std::to_string(bestScore(game_.level().handle)), cx, h * 0.38f,
+             std::max(8, int(h * 0.018f)), SDL_Color{255, 225, 120, 255}, 1);
 }
 
 void App::drawSettings() {
@@ -2701,24 +2706,22 @@ void App::drawSliders() {
     }
 }
 
-int App::gameScale() const {
-    // The ribbon is rasterised at the same integer scale as the board so a 4K
-    // presentation gets native-resolution text and edges instead of an
-    // upscaled 1273-pixel strip.  The board itself is still drawn at native
-    // size and then nearest-neighbour scaled by this exact integer.
+float App::ribbonScale() const {
+    // The ribbon is rasterised at the display's UI scale so 4K text and edges
+    // stay sharp, but it is independent of the game canvas, which is always
+    // presented at its native skin size.
     int outW = 0;
     int outH = 0;
     if (renderer_) SDL_GetRenderOutputSize(renderer_, &outW, &outH);
-    if (outW <= 0 || outH <= 0) return 1;
-    const int gw = assets_.layout().backgroundW;
-    const int gh = assets_.layout().backgroundH + MENU_BAR_H;
-    return std::max(1, std::min(outW / std::max(1, gw), outH / std::max(1, gh)));
+    if (outW <= 0 || outH <= 0) return 1.0f;
+    const float s = std::min(float(outW) / float(MW), float(outH) / float(MH));
+    return std::clamp(s, 1.0f, 2.0f);
 }
 
 float App::renderScale() const {
-    // The launcher and dialogs use a continuous UI scale so their logical
-    // canvas fills the window instead of sitting in a fixed 650x490 box.
-    // Gameplay still uses an integer scale so the board is never resampled.
+    // The launcher, dialogs, and ribbon use a continuous UI scale so their
+    // logical canvas fills the window.  The game canvas is drawn separately at
+    // native size, so this scale never resamples the board.
     switch (screen_) {
     case Screen::Menu:
     case Screen::Settings:
@@ -2737,7 +2740,7 @@ float App::renderScale() const {
     case Screen::Playing:
     case Screen::Paused:
     case Screen::GameOver:
-        return float(gameScale());
+        return ribbonScale();
     default:
         return 1.0f;
     }
@@ -2754,6 +2757,10 @@ int App::logicalWidth() const {
         return screen_ == Screen::Menu ? MW : LW;
     }
     if (screen_ == Screen::Playing || screen_ == Screen::Paused || screen_ == Screen::GameOver) {
+        int outW = 0;
+        int outH = 0;
+        if (renderer_) SDL_GetRenderOutputSize(renderer_, &outW, &outH);
+        if (outW > 0) return std::max(320, int(std::lround(float(outW) / ribbonScale())));
         return assets_.layout().backgroundW;
     }
     return LW;
@@ -2770,6 +2777,10 @@ int App::logicalHeight() const {
         return screen_ == Screen::Menu ? MH : LH;
     }
     if (screen_ == Screen::Playing || screen_ == Screen::Paused || screen_ == Screen::GameOver) {
+        int outW = 0;
+        int outH = 0;
+        if (renderer_) SDL_GetRenderOutputSize(renderer_, &outW, &outH);
+        if (outH > 0) return std::max(240, int(std::lround(float(outH) / ribbonScale())));
         return assets_.layout().backgroundH + MENU_BAR_H;
     }
     return LH;
@@ -2829,6 +2840,7 @@ void App::renderFrame(int w, int h) {
         const int gh = assets_.layout().backgroundH;
         ensureGameFrame(gw, gh);
 
+        textScale_ = 1.0f;
         viewW_ = gw;
         viewH_ = gh;
         SDL_SetRenderTarget(renderer_, gameFrame_);
@@ -2841,21 +2853,30 @@ void App::renderFrame(int w, int h) {
         drawButtons();
 
         const float rs = renderScale();
-        ensureFrame(frameWidth(), frameHeight());
+        const int ribbonPx = std::max(1, int(std::lround(float(MENU_BAR_H) * rs)));
+        const int fw = frameWidth();
+        const int fh = frameHeight();
+        gameOriginX_ = std::max(0, (fw - gw) / 2);
+        gameOriginY_ = ribbonPx + std::max(0, (fh - ribbonPx - gh) / 2);
+        ensureFrame(fw, fh);
         viewW_ = w;
         viewH_ = h;
         SDL_SetRenderTarget(renderer_, frame_);
-        SDL_SetRenderScale(renderer_, rs, rs);
+        SDL_SetRenderScale(renderer_, 1.0f, 1.0f);
         SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
         SDL_RenderClear(renderer_);
-        SDL_FRect canvas{0, float(MENU_BAR_H), float(gw), float(gh)};
+        SDL_FRect canvas{float(gameOriginX_), float(gameOriginY_),
+                         float(gw), float(gh)};
         SDL_RenderTexture(renderer_, gameFrame_, nullptr, &canvas);
+        textScale_ = rs;
+        SDL_SetRenderScale(renderer_, rs, rs);
         drawMenuBar();
         SDL_SetRenderScale(renderer_, 1.0f, 1.0f);
         return;
     }
 
     const float rs = renderScale();
+    textScale_ = rs;
     ensureFrame(frameWidth(), frameHeight());
     viewW_ = w;
     viewH_ = h;
@@ -2917,8 +2938,30 @@ void App::toLogical(float wx, float wy, float& lx, float& ly) const {
     const int w = frameWidth();
     const int h = frameHeight();
     const ViewTransform t = computeViewTransform(outW, outH, w, h);
-    // The frame is the logical layout multiplied by the integer UI scale.
-    const float s = t.scale * float(renderScale());
+
+    if (ribbonInset()) {
+        // The ribbon and the game canvas use different scales: the ribbon is
+        // rasterised at the UI scale across the window, while the game stays at
+        // native size.  Report ribbon coordinates above the strip and native
+        // game coordinates below it (offset by MENU_BAR_H for cellAt()).
+        const float rs = ribbonScale();
+        const int ribbonPx = std::max(1, int(std::lround(float(MENU_BAR_H) * rs)));
+        const int gw = assets_.layout().backgroundW;
+        const int gh = assets_.layout().backgroundH;
+        const int ox = std::max(0, (outW - gw) / 2);
+        const int oy = ribbonPx + std::max(0, (outH - ribbonPx - gh) / 2);
+        if (ry - t.oy < float(ribbonPx)) {
+            lx = (rx - t.ox) / rs;
+            ly = (ry - t.oy) / rs;
+        } else {
+            lx = rx - t.ox - float(ox);
+            ly = float(MENU_BAR_H) + (ry - t.oy - float(oy));
+        }
+        return;
+    }
+
+    // The frame is the logical layout multiplied by the continuous UI scale.
+    const float s = t.scale * renderScale();
     lx = (rx - t.ox) / s;
     ly = (ry - t.oy) / s;
 }
@@ -3387,6 +3430,18 @@ int App::rulesTest() {
         check(g.at(5, 4).empty(), "fan vacates the east ball's origin");
         check(g.at(3, 4).kind == PieceKind::Regular && g.at(3, 4).color == 1,
               "fan leaves the west ball alone");
+    }
+    // The fan's own row is still on the board when it fires.  The nearest ball
+    // in that row is blown to the far end before the structure is removed.
+    {
+        Game g; g.start(base()); g.debugClearBoard();
+        for (int x = 0; x < 4; ++x) g.debugSet(x, 4, reg(2));
+        g.debugSet(4, 4, kind(PieceKind::Propeller));
+        g.debugSet(5, 4, reg(2));
+        g.debugResolve();
+        check(g.at(8, 4).kind == PieceKind::Regular && g.at(8, 4).color == 2,
+              "fan blows a ball from its own row");
+        check(g.at(5, 4).empty(), "fan row ball leaves its origin");
     }
     // A ball with no empty cell beyond it cannot be blown; the fan does not
     // fall through to a different direction that has no ball either.

@@ -481,11 +481,12 @@ two-column splash/actions composition for wide windows; dialog panels, rows,
 and buttons are positioned as fractions of the logical canvas.  The UI font
 and vector edges are rasterised at the window resolution.
 
-The game canvas is untouched: it keeps native set3 size and is presented with
-an integer nearest-neighbour transform.  The in-game ribbon is drawn in the
-same integer-scaled frame as the board, so it stays crisp at 4K while the
-board pixels remain an exact integer upscale.  `toLogical()` divides by both
-the present scale and the UI scale so clicks remain correct.
+The game canvas is untouched: it keeps native skin size (578×404, 913×638, or
+1273×890) and is presented at 1:1, centred below the ribbon, exactly like the
+original maximised window.  The ribbon is rendered separately at the display's
+UI scale, so it stays crisp at 4K without resampling the board.  `toLogical()`
+maps ribbon clicks at the UI scale and board clicks at native coordinates, so
+both remain correct.
 
 ### 7.5 Native menus
 

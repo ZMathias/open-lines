@@ -167,8 +167,18 @@ for direction in N, S, NE, SW, E, W, SE, NW:
 ```
 
 So a fan blows one ball outward, in the first direction that has room. The
-ball slides to the end of the empty run. The fan itself is consumed. The port
-implements exactly this order and stops after the first successful blow.
+ball slides to the end of the empty run. The fan itself is consumed.
+
+**Ordering matters:** `TAbstractBoard__SearchAndDissolveRow` calls every
+ball's `+0x48` (the special dissolve) **before** it removes the structure.
+The fan therefore sees its own row still on the board. If the nearest ball in
+the chosen direction is part of that row, it is blown first and the row is
+removed afterwards. The port now fires the fan before clearing the structure;
+the earlier order cleared the row first, so the fan usually had nothing left
+to blow.
+
+The port scans the same eight board directions (N, S, NE, SW, E, W, SE, NW)
+and stops after the first successful blow.
 
 ## Hourglass
 

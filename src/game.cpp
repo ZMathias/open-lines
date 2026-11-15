@@ -595,6 +595,13 @@ bool Game::searchAndDissolveRows() {
             }
         }
 
+        // TPropellerJoker::Dissolve runs while the row is still on the board:
+        // SearchAndDissolveRow calls each ball's +0x48 before it removes the
+        // structure.  Doing this after the clear would hide the row ball the
+        // fan is supposed to blow.
+        for (const Cell& f : propellerCells) propellerDissolve(f);
+        if (!propellerCells.empty()) events_.push_back(Event::Propeller);
+
         for (const DissolvedStructure& s : structures) {
             for (const Cell& c : s.cells) {
                 Piece p = board_[c.y][c.x];
@@ -619,9 +626,6 @@ bool Game::searchAndDissolveRows() {
 
         for (const Cell& b : bucketCells) paintBucketSetState(b);
         if (!bucketCells.empty()) events_.push_back(Event::PaintBucket);
-
-        for (const Cell& f : propellerCells) propellerDissolve(f);
-        if (!propellerCells.empty()) events_.push_back(Event::Propeller);
 
         // A bucket repaint or fan push can complete new rows in the same move.
         structures = collectDissolvedStructures();

@@ -145,8 +145,9 @@ present for layout fidelity; their deeper behaviour is still approximate.
     The game canvas remains native and pixel-perfect.
 - The menu layout looks okay but rendering is dogshit for the menu. Pixelated and really unflexible. It should take up proportional space not fixed height or width.
   - Addressed by the continuous UI scale and proportional layout; text and
-    vector edges are rasterised at the window resolution, and the ribbon is
-    rendered at the same integer scale as the board (crisp at 4K).
+    vector edges are rasterised at the window resolution.  The ribbon spans the
+    full window at the UI scale, while the game canvas stays at native skin
+    size and is centred below it.
 - The exact animations and sound effects played for all jokers must be investigated.
   - Mapped in `docs/re/03-balls-and-specials.md`: plop 16 steps/0.73 s,
     propeller 5-frame loop, glitzern2 dissolve 12+12 steps, dynamite
