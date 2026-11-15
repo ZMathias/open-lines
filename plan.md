@@ -95,7 +95,9 @@ present for layout fidelity; their deeper behaviour is still approximate.
       from the real-time callback.
 - [ ] Path preview: use fixed 9x9 arrays and a reusable BFS buffer.
 - [ ] Cache sprite pointers instead of building strings/map lookups per frame.
-- [ ] Use `SDL_GetPerformanceCounter` and a fixed timestep for game logic.
+- [x] Use `SDL_GetPerformanceCounter` and a fixed timestep for game logic.
+      Logic and animations now step at 120 Hz; rendering is decoupled, and a
+      stalled frame is capped at 250 ms so the accumulator cannot spiral.
 - [ ] Makefile: add `-MMD -MP` dependency tracking and a `make test` target.
 - [ ] CMake/CTest and CI: run `--rules-test` and `--selftest` on all platforms.
 - [ ] Split `main.cpp` into `app`, `render`, `hud`, `menu`, and `skin` units.

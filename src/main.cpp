@@ -31,6 +31,8 @@ constexpr int MENU_BAR_H = 44;
 constexpr int MENU_FONT = 14;
 constexpr float MENU_ROW_H = 27.0f;
 constexpr float MENU_SIDE_PAD = 13.0f;
+// Game logic and animation run at a fixed 120 Hz; rendering stays decoupled.
+constexpr double FIXED_STEP = 1.0 / 120.0;
 
 enum class Screen {
     Menu,
@@ -2668,7 +2670,9 @@ void App::render() {
 }
 
 int App::run() {
-    Uint64 last = SDL_GetTicks();
+    Uint64 last = SDL_GetPerformanceCounter();
+    const double perfFreq = double(SDL_GetPerformanceFrequency());
+    double accumulator = 0.0;
     while (running_) {
         buildUI();
 
@@ -2801,11 +2805,20 @@ int App::run() {
             applyWindowSize();
         }
 
-        const Uint64 now = SDL_GetTicks();
-        float dt = float(now - last) / 1000.0f;
+        const Uint64 now = SDL_GetPerformanceCounter();
+        double frame = double(now - last) / perfFreq;
         last = now;
-        dt = std::min(dt, 0.05f);
-        update(dt);
+        // Cap a stalled frame so the accumulator cannot spiral; a long
+        // minimised/backgrounded gap simply drops the missed time.
+        frame = std::min(frame, 0.25);
+        accumulator += frame;
+        int steps = 0;
+        while (accumulator >= FIXED_STEP && steps < 8) {
+            update(float(FIXED_STEP));
+            accumulator -= FIXED_STEP;
+            ++steps;
+        }
+        if (steps == 8) accumulator = 0.0;
 
         render();
         SDL_RenderPresent(renderer_);
