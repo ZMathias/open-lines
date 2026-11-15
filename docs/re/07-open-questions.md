@@ -164,11 +164,13 @@ so the score/name-entry path remains unverified.
 The original stores local highscores and detailed statistics in a binary
 format. The port's statistics screen now reproduces the general tab's fields
 (highest-scoring move, longest row, biggest combo, averages, totals) from
-in-memory counters, including undo and resume. The highscore table remains a
-simple per-mode top-ten text file; the original list-view columns (name,
-country, date, stage, points) and the internet submission path are not
-reproduced. See [11 — DFM resources](11-dfm-resources.md) for the exact form
-layout.
+in-memory counters, including undo and resume. The highscores screen now
+reproduces the `THighScoreForm` two-pane layout with local name/date/points
+rows, difficulty radios, and the month/all-time filter. Scores are stored as
+`mode, score, name, date` in a tab-separated text file; the old `mode score`
+format still loads. The internet list and upload path are intentionally
+offline, and the full highscore-name-entry submission form is not used. See
+[11 — DFM resources](11-dfm-resources.md) for the exact form layout.
 
 ### Autosave
 

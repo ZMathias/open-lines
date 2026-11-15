@@ -141,9 +141,31 @@ all-time table remain reconstructions.
 
 ## Highscores
 
-`THIGHSCOREFORM` is a two-pane form: a local `TListView` and an internet
-`TListView` (name, country, date, stage, points), with difficulty radio
-buttons (Easy, regular, difficult, Custom, time-based, Kid's Mode, Normal
-Light, pro) and a date filter (this month / all-time).  The port keeps a
-simple per-mode top-ten text table; the exact list view layout and the
-internet submission path are not reproduced.
+`THIGHSCOREFORM` is a 626x410 dialog titled `Top Ten Highscores`:
+
+| Control | Position | Notes |
+| --- | --- | --- |
+| `Panel2` | 8,8 270x281 | local scores pane |
+| `Label2` | 13,16 | `Local Highscores:` |
+| `ListView1` | 15,96 256x186 | columns Name 119, Date 57, Points 70 |
+| `Panel3` | 287,8 332x281 | internet scores pane |
+| `Label3` | 292,16 | `Internet Highscores:` |
+| `Panel7` | 294,96 318x186 | columns Name 94, Country 90, Date 60, Points 70 |
+| `Panel5` | 8,288 611x49 | difficulty radios |
+| `Panel6` | 8,352 611x20 | date radios |
+| `Button1` | 96,380 75x25 | `OK` |
+| `Button2` | 192,380 329x25 | download button |
+| `Button3` | 544,380 75x25 | `Help` |
+
+The eight difficulty radios use the original captions and map to the port's
+mode handles: Kid's Mode 0, Easy 1, regular 2, difficult 3, pro 4, Normal
+Light 5, Custom 6, time-based 7.  The date filter offers this month or
+all-time.
+
+The port now draws this form proportionally from the 626x410 reference,
+including the two list views, radio groups, and button strip.  The local table
+stores `mode, score, name, date` (tab-separated; the old `mode score` format
+still loads) and shows the selected difficulty and date range.  Names come
+from the OS user name with a `Player` fallback.  The internet pane is present
+for layout fidelity but deliberately offline: its download button only sets
+an explanatory notice, and no score is uploaded.

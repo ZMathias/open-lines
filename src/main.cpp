@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <fstream>
 #include <map>
 #include <memory>
@@ -176,8 +177,10 @@ struct UIButton {
     int id = 0;
     int size = 14;
     bool visible = true;
+    bool checked = false;
     // 0 = legacy panel button, 1 = primary menu action, 2 = secondary menu
-    // action, 3 = compact arrow/mode control, 4 = classic game-over bevel.
+    // action, 3 = compact arrow/mode control, 4 = classic game-over bevel,
+    // 5 = radio button.
     int style = 0;
 };
 
@@ -206,6 +209,44 @@ struct GameOverRects {
     int buttonSize = 11;
 };
 
+struct HighscoreEntry {
+    int score = 0;
+    std::string name;
+    std::string date;
+};
+
+// THighScoreForm is a 626x410 VCL dialog.  The port keeps the two list panes,
+// difficulty radios, date filter, and DFM button strip, scaled to the launcher
+// logical canvas.  The internet pane is shown but stays offline.
+struct HighscoreRects {
+    SDL_FRect panel{};
+    SDL_FRect localPanel{};
+    SDL_FRect internetPanel{};
+    SDL_FRect difficultyPanel{};
+    SDL_FRect datePanel{};
+    SDL_FRect localTitle{};
+    SDL_FRect localHelp{};
+    SDL_FRect localList{};
+    SDL_FRect internetTitle{};
+    SDL_FRect internetHelp{};
+    SDL_FRect internetList{};
+    SDL_FRect difficultyLabel{};
+    SDL_FRect difficultyCaption{};
+    SDL_FRect modeRadios[8]{};
+    SDL_FRect dateCaption{};
+    SDL_FRect thisMonth{};
+    SDL_FRect allTime{};
+    SDL_FRect ok{};
+    SDL_FRect download{};
+    SDL_FRect help{};
+    float scale = 1.0f;
+    int titleSize = 13;
+    int bodySize = 10;
+    int listSize = 10;
+    int buttonSize = 11;
+    int radioSize = 10;
+};
+
 bool pointInRect(float x, float y, const SDL_FRect& r) {
     return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
 }
@@ -213,6 +254,28 @@ bool pointInRect(float x, float y, const SDL_FRect& r) {
 bool fileExists(const std::string& path) {
     std::ifstream f(path, std::ios::binary);
     return f.good();
+}
+
+std::string localDate(const char* format) {
+    const std::time_t now = std::time(nullptr);
+    std::tm tm{};
+#if defined(_WIN32)
+    localtime_s(&tm, &now);
+#else
+    localtime_r(&now, &tm);
+#endif
+    char buf[32] = {0};
+    std::strftime(buf, sizeof(buf), format, &tm);
+    return buf;
+}
+
+std::string currentDate() { return localDate("%Y-%m-%d"); }
+std::string currentMonth() { return localDate("%Y-%m"); }
+
+std::string defaultPlayerName() {
+    const char* name = std::getenv("USER");
+    if (!name || !*name) name = std::getenv("USERNAME");
+    return name && *name ? std::string(name) : std::string("Player");
 }
 
 std::string exeBase() {
@@ -360,6 +423,7 @@ private:
     void drawPaused();
     void drawGameOver();
     GameOverRects gameOverRects() const;
+    HighscoreRects highscoreRects() const;
     void drawSettings();
     void drawHighscores();
     void drawHelp();
@@ -490,7 +554,10 @@ private:
     bool pathDemo_ = false;
     bool moveDemo_ = false;
 
-    std::map<int, std::vector<int>> highscores_;
+    std::map<int, std::vector<HighscoreEntry>> highscores_;
+    int highscoreMode_ = 2;
+    bool highscoreThisMonth_ = false;
+    std::string highscoreNotice_;
 };
 
 bool App::init(const std::string& cliData, bool fullscreen, bool mute) {
@@ -860,10 +927,39 @@ void App::loadHighscores() {
     highscores_.clear();
     if (prefPath_.empty()) return;
     std::ifstream f(prefPath_ + "highscores.txt");
-    int mode = 0, score = 0;
-    while (f >> mode >> score) highscores_[mode].push_back(score);
+    std::string line;
+    while (std::getline(f, line)) {
+        if (line.empty()) continue;
+        HighscoreEntry entry;
+        int mode = 0;
+        if (line.find('\t') != std::string::npos) {
+            // mode<TAB>score<TAB>name<TAB>date.  Names may contain spaces.
+            std::istringstream ss(line);
+            std::string modeText, scoreText;
+            if (!std::getline(ss, modeText, '\t') ||
+                !std::getline(ss, scoreText, '\t')) {
+                continue;
+            }
+            try {
+                mode = std::stoi(modeText);
+                entry.score = std::stoi(scoreText);
+            } catch (...) {
+                continue;
+            }
+            std::getline(ss, entry.name, '\t');
+            std::getline(ss, entry.date);
+        } else {
+            // Legacy 1.0 format: "mode score".
+            std::istringstream ss(line);
+            if (!(ss >> mode >> entry.score)) continue;
+        }
+        if (entry.name.empty()) entry.name = "Player";
+        highscores_[mode].push_back(std::move(entry));
+    }
     for (auto& [m, v] : highscores_) {
-        std::sort(v.begin(), v.end(), std::greater<int>());
+        std::sort(v.begin(), v.end(), [](const HighscoreEntry& a, const HighscoreEntry& b) {
+            return a.score > b.score;
+        });
         if (v.size() > 10) v.resize(10);
     }
 }
@@ -871,22 +967,27 @@ void App::loadHighscores() {
 void App::saveHighscores() {
     if (prefPath_.empty()) return;
     std::ofstream f(prefPath_ + "highscores.txt");
-    for (const auto& [mode, v] : highscores_)
-        for (int s : v) f << mode << ' ' << s << '\n';
+    for (const auto& [mode, v] : highscores_) {
+        for (const HighscoreEntry& e : v) {
+            f << mode << '\t' << e.score << '\t' << e.name << '\t' << e.date << '\n';
+        }
+    }
 }
 
 void App::addHighscore(int mode, int score) {
     if (score <= 0) return;
     auto& v = highscores_[mode];
-    v.push_back(score);
-    std::sort(v.begin(), v.end(), std::greater<int>());
+    v.push_back(HighscoreEntry{score, defaultPlayerName(), currentDate()});
+    std::sort(v.begin(), v.end(), [](const HighscoreEntry& a, const HighscoreEntry& b) {
+        return a.score > b.score;
+    });
     if (v.size() > 10) v.resize(10);
     saveHighscores();
 }
 
 int App::bestScore(int mode) const {
     auto it = highscores_.find(mode);
-    return it == highscores_.end() || it->second.empty() ? 0 : it->second.front();
+    return it == highscores_.end() || it->second.empty() ? 0 : it->second.front().score;
 }
 
 void App::startGame(int index) {
@@ -1083,7 +1184,38 @@ void App::buildUI() {
         for (UIButton& b : buttons_) b.style = 2;
         break;
     }
-    case Screen::Highscores:
+    case Screen::Highscores: {
+        const HighscoreRects r = highscoreRects();
+        static const char* modeLabels[8] = {
+            "Kid's Mode", "Easy", "regular", "difficult",
+            "pro", "Normal Light", "Custom", "time-based",
+        };
+        for (int handle = 0; handle < 8; ++handle) {
+            const SDL_FRect& b = r.modeRadios[handle];
+            addButton(b.x, b.y, b.w, b.h, modeLabels[handle], 1700 + handle,
+                      r.radioSize);
+            buttons_.back().style = 5;
+            buttons_.back().checked = highscoreMode_ == handle;
+        }
+        addButton(r.thisMonth.x, r.thisMonth.y, r.thisMonth.w, r.thisMonth.h,
+                  "This month's best Highscores", 1710, r.radioSize);
+        buttons_.back().style = 5;
+        buttons_.back().checked = highscoreThisMonth_;
+        addButton(r.allTime.x, r.allTime.y, r.allTime.w, r.allTime.h,
+                  "All-time Greatest Highscores", 1711, r.radioSize);
+        buttons_.back().style = 5;
+        buttons_.back().checked = !highscoreThisMonth_;
+
+        addButton(r.ok.x, r.ok.y, r.ok.w, r.ok.h, "OK", 700, r.buttonSize);
+        addButton(r.download.x, r.download.y, r.download.w, r.download.h,
+                  "Download Highscores from the Website", 1721, r.buttonSize);
+        addButton(r.help.x, r.help.y, r.help.w, r.help.h, "Help", 1722,
+                  r.buttonSize);
+        for (UIButton& b : buttons_) {
+            if (b.style == 0) b.style = 4;
+        }
+        break;
+    }
     case Screen::Statistics:
     case Screen::Help: {
         const float W = float(std::max(1, logicalWidth()));
@@ -1112,6 +1244,8 @@ void App::onButton(int id) {
     }
     if (id == 2001) {
         returnScreen_ = Screen::Menu;
+        highscoreMode_ = levels_.empty() ? 2 : levels_[selectedLevel_].handle;
+        highscoreNotice_.clear();
         screen_ = Screen::Highscores;
         applyWindowSize();
         return;
@@ -1201,6 +1335,25 @@ void App::onButton(int id) {
     if (id == 603) { fullscreen_ = !fullscreen_; applySettings(); saveSettings(); return; }
     if (id == 604) { colorblind_ = !colorblind_; saveSettings(); return; }
     if (id == 605) { reducedMotion_ = !reducedMotion_; saveSettings(); return; }
+
+    if (id >= 1700 && id <= 1707) {
+        highscoreMode_ = id - 1700;
+        highscoreNotice_.clear();
+        return;
+    }
+    if (id == 1710) { highscoreThisMonth_ = true; return; }
+    if (id == 1711) { highscoreThisMonth_ = false; return; }
+    if (id == 1721) {
+        highscoreNotice_ = "Internet highscores are not available in the open-source port.";
+        return;
+    }
+    if (id == 1722) {
+        returnScreen_ = Screen::Highscores;
+        helpPage_ = 0;
+        screen_ = Screen::Help;
+        applyWindowSize();
+        return;
+    }
 
     if (id == 700) { screen_ = returnScreen_; applyWindowSize(); return; }
 }
@@ -2469,6 +2622,8 @@ void App::activateMenu(int id) {
     }
     if (id == 1001) {
         returnScreen_ = returnTo();
+        highscoreMode_ = levels_.empty() ? 2 : levels_[selectedLevel_].handle;
+        highscoreNotice_.clear();
         screen_ = Screen::Highscores;
         applyWindowSize();
         return;
@@ -2666,36 +2821,207 @@ void App::drawSettings() {
              SDL_Color{180, 200, 220, 230}, 1);
 }
 
-void App::drawHighscores() {
-    const float W = float(logicalWidth());
-    const float H = float(logicalHeight());
-    SDL_SetRenderDrawColor(renderer_, 4, 8, 15, 170);
-    SDL_FRect overlay{0, 0, W, H};
-    SDL_RenderFillRect(renderer_, &overlay);
-    drawPanel(W * 0.05f, H * 0.06f, W * 0.90f, H * 0.86f);
+HighscoreRects App::highscoreRects() const {
+    const float W = float(std::max(1, logicalWidth()));
+    const float H = float(std::max(1, logicalHeight()));
+    HighscoreRects r;
+    r.scale = std::max(0.55f, std::min(W * 0.96f / 626.0f, H * 0.92f / 410.0f));
+    const float s = r.scale;
 
-    drawTextShadow("HIGHSCORES", W * 0.5f, H * 0.075f,
-                   std::max(16, int(H * 0.057f)), SDL_Color{235, 245, 255, 255}, 1);
-    const int nameSize = std::max(10, int(H * 0.030f));
-    const int scoreSize = std::max(9, int(H * 0.024f));
-    for (int i = 0; i < int(levels_.size()) && i < 8; ++i) {
-        const int col = i % 2;
-        const int row = i / 2;
-        const float x = W * (0.10f + col * 0.45f);
-        const float y = H * (0.19f + row * 0.155f);
-        drawText(levels_[i].name, x, y, nameSize, SDL_Color{150, 210, 255, 255});
-        const auto it = highscores_.find(levels_[i].handle);
-        if (it == highscores_.end() || it->second.empty()) {
-            drawText("—", x + W * 0.015f, y + H * 0.040f, scoreSize,
-                     SDL_Color{180, 190, 205, 200});
-        } else {
-            for (int k = 0; k < int(it->second.size()) && k < 3; ++k) {
-                drawText(std::to_string(k + 1) + ". " + std::to_string(it->second[k]),
-                         x + W * 0.015f + k * W * 0.12f, y + H * 0.040f, scoreSize,
-                         SDL_Color{255, 225, 120, 230});
+    r.panel.w = 626.0f * s;
+    r.panel.h = 410.0f * s;
+    r.panel.x = (W - r.panel.w) * 0.5f;
+    r.panel.y = (H - r.panel.h) * 0.5f;
+
+    auto at = [&](float x, float y, float w, float h) {
+        return SDL_FRect{r.panel.x + x * s, r.panel.y + y * s, w * s, h * s};
+    };
+    r.localPanel = at(8, 8, 270, 281);
+    r.internetPanel = at(287, 8, 332, 281);
+    r.difficultyPanel = at(8, 288, 611, 49);
+    r.datePanel = at(8, 352, 611, 20);
+
+    r.localTitle = at(13, 16, 140, 19);
+    r.localHelp = at(16, 40, 257, 49);
+    r.localList = at(15, 96, 256, 186);
+    r.internetTitle = at(292, 16, 156, 19);
+    r.internetHelp = at(295, 40, 321, 49);
+    r.internetList = at(294, 96, 318, 186);
+
+    r.difficultyLabel = at(16, 296, 113, 49);
+    r.difficultyCaption = at(16, 314, 72, 13);
+    r.modeRadios[0] = at(136, 304, 89, 17);   // Kid's Mode
+    r.modeRadios[1] = at(264, 304, 86, 17);   // Easy
+    r.modeRadios[2] = at(387, 304, 108, 17);  // regular
+    r.modeRadios[3] = at(136, 320, 113, 17);  // difficult
+    r.modeRadios[4] = at(264, 320, 113, 17);  // pro
+    r.modeRadios[5] = at(501, 304, 116, 17);  // Normal Light
+    r.modeRadios[6] = at(387, 320, 97, 17);   // Custom
+    r.modeRadios[7] = at(501, 320, 113, 17);  // time-based
+
+    r.dateCaption = at(16, 352, 83, 13);
+    r.thisMonth = at(136, 352, 198, 17);
+    r.allTime = at(389, 352, 220, 17);
+
+    r.ok = at(96, 380, 75, 25);
+    r.download = at(192, 380, 329, 25);
+    r.help = at(544, 380, 75, 25);
+
+    r.titleSize = std::max(9, int(std::lround(13.0f * s)));
+    r.bodySize = std::max(8, int(std::lround(10.0f * s)));
+    // The original Date column is 57 px wide; DejaVu at 10 px clips the day.
+    r.listSize = std::max(8, int(std::lround(9.0f * s)));
+    r.buttonSize = std::max(8, int(std::lround(11.0f * s)));
+    r.radioSize = std::max(8, int(std::lround(10.0f * s)));
+    return r;
+}
+
+void App::drawHighscores() {
+    const HighscoreRects r = highscoreRects();
+    const float s = r.scale;
+
+    SDL_SetRenderDrawColor(renderer_, 4, 8, 15, 150);
+    SDL_FRect overlay{0, 0, float(logicalWidth()), float(logicalHeight())};
+    SDL_RenderFillRect(renderer_, &overlay);
+
+    SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 90);
+    SDL_FRect shadow{r.panel.x + 4.0f * s, r.panel.y + 5.0f * s,
+                     r.panel.w, r.panel.h};
+    SDL_RenderFillRect(renderer_, &shadow);
+
+    // THighScoreForm uses Color 0x00B3A38C (RGB 140,163,179) for its panels.
+    SDL_SetRenderDrawColor(renderer_, 140, 163, 179, 255);
+    SDL_RenderFillRect(renderer_, &r.panel);
+    SDL_SetRenderDrawColor(renderer_, 214, 226, 242, 255);
+    SDL_RenderLine(renderer_, r.panel.x, r.panel.y,
+                   r.panel.x + r.panel.w - 1, r.panel.y);
+    SDL_RenderLine(renderer_, r.panel.x, r.panel.y,
+                   r.panel.x, r.panel.y + r.panel.h - 1);
+    SDL_SetRenderDrawColor(renderer_, 18, 28, 45, 255);
+    SDL_RenderLine(renderer_, r.panel.x + r.panel.w - 1, r.panel.y,
+                   r.panel.x + r.panel.w - 1, r.panel.y + r.panel.h - 1);
+    SDL_RenderLine(renderer_, r.panel.x, r.panel.y + r.panel.h - 1,
+                   r.panel.x + r.panel.w - 1, r.panel.y + r.panel.h - 1);
+
+    auto subPanel = [&](const SDL_FRect& p) {
+        SDL_SetRenderDrawColor(renderer_, 146, 169, 185, 255);
+        SDL_RenderFillRect(renderer_, &p);
+        SDL_SetRenderDrawColor(renderer_, 104, 126, 145, 255);
+        SDL_RenderRect(renderer_, &p);
+    };
+    subPanel(r.localPanel);
+    subPanel(r.internetPanel);
+    subPanel(r.difficultyPanel);
+    subPanel(r.datePanel);
+
+    const SDL_Color ink{20, 26, 34, 255};
+    const SDL_Color muted{44, 56, 70, 255};
+    drawText("Local Highscores:", r.localTitle.x, r.localTitle.y,
+             r.titleSize, ink);
+    drawText("Internet Highscores:", r.internetTitle.x, r.internetTitle.y,
+             r.titleSize, ink);
+
+    const char* localHelp[] = {
+        "Here you can see your own highscores for the",
+        "selected difficulty. Scores are stored locally",
+        "with the name and date they were set.",
+    };
+    for (int i = 0; i < 3; ++i) {
+        drawText(localHelp[i], r.localHelp.x, r.localHelp.y + float(i) * 12.0f * s,
+                 r.bodySize, ink);
+    }
+    const char* internetHelp[] = {
+        "Internet highscores are not available in the",
+        "open-source port. Scores stay on this machine.",
+    };
+    for (int i = 0; i < 2; ++i) {
+        drawText(internetHelp[i], r.internetHelp.x,
+                 r.internetHelp.y + float(i) * 12.0f * s, r.bodySize, ink);
+    }
+
+    auto clip = [&](std::string text, float maxWidth, int size) {
+        while (!text.empty() && textWidth(text, size) > maxWidth) text.pop_back();
+        return text;
+    };
+    auto drawList = [&](const SDL_FRect& area, const std::vector<std::string>& titles,
+                        const std::vector<float>& fractions) {
+        const float headerH = 18.0f * s;
+        const float rowH = 16.0f * s;
+        SDL_FRect header{area.x, area.y, area.w, headerH};
+        SDL_SetRenderDrawColor(renderer_, 226, 231, 237, 255);
+        SDL_RenderFillRect(renderer_, &header);
+        SDL_SetRenderDrawColor(renderer_, 150, 158, 168, 255);
+        SDL_RenderRect(renderer_, &header);
+        float cx = area.x;
+        for (size_t c = 0; c < titles.size(); ++c) {
+            const float cw = area.w * fractions[c];
+            drawText(clip(titles[c], cw - 4.0f * s, r.listSize),
+                     cx + 3.0f * s, area.y + 3.0f * s, r.listSize, ink);
+            if (c + 1 < titles.size()) {
+                SDL_RenderLine(renderer_, cx + cw, area.y, cx + cw, area.y + area.h);
             }
+            cx += cw;
+        }
+        const int rows = std::max(1, int((area.h - headerH) / rowH));
+        for (int i = 0; i < rows; ++i) {
+            SDL_FRect row{area.x, area.y + headerH + float(i) * rowH, area.w, rowH};
+            SDL_SetRenderDrawColor(renderer_, i % 2 ? 247 : 255, i % 2 ? 249 : 255,
+                                   i % 2 ? 251 : 255, 255);
+            SDL_RenderFillRect(renderer_, &row);
+        }
+        SDL_SetRenderDrawColor(renderer_, 170, 176, 184, 255);
+        SDL_RenderRect(renderer_, &area);
+    };
+
+    drawList(r.localList, {"Name", "Date", "Points"}, {119.0f / 256.0f,
+                                                       57.0f / 256.0f,
+                                                       70.0f / 256.0f});
+
+    std::vector<const HighscoreEntry*> rows;
+    auto it = highscores_.find(highscoreMode_);
+    if (it != highscores_.end()) {
+        const std::string month = currentMonth();
+        for (const HighscoreEntry& e : it->second) {
+            if (highscoreThisMonth_ && e.date.rfind(month, 0) != 0) continue;
+            rows.push_back(&e);
+            if (rows.size() >= 10) break;
         }
     }
+    const float localHeaderH = 18.0f * s;
+    const float localRowH = 16.0f * s;
+    const float nameW = r.localList.w * (119.0f / 256.0f);
+    const float dateW = r.localList.w * (57.0f / 256.0f);
+    for (size_t i = 0; i < rows.size(); ++i) {
+        const HighscoreEntry& e = *rows[i];
+        const float y = r.localList.y + localHeaderH + float(i) * localRowH + 2.0f * s;
+        drawText(clip(e.name, nameW - 6.0f * s, r.listSize),
+                 r.localList.x + 3.0f * s, y, r.listSize, ink);
+        drawText(clip(e.date, dateW - 6.0f * s, r.listSize),
+                 r.localList.x + nameW + 3.0f * s, y, r.listSize, muted);
+        drawText(std::to_string(e.score),
+                 r.localList.x + nameW + dateW + 3.0f * s, y, r.listSize, ink);
+    }
+    if (rows.empty()) {
+        drawText("No scores recorded yet.",
+                 r.localList.x + r.localList.w * 0.5f,
+                 r.localList.y + localHeaderH + 12.0f * s, r.listSize, muted, 1);
+    }
+
+    drawList(r.internetList, {"Name", "Country", "Date", "Points"},
+             {94.0f / 314.0f, 90.0f / 314.0f, 60.0f / 314.0f, 70.0f / 314.0f});
+    const std::string notice = highscoreNotice_.empty()
+        ? "Internet highscores are offline in this port."
+        : highscoreNotice_;
+    drawText(clip(notice, r.internetList.w - 12.0f * s, r.listSize),
+             r.internetList.x + 6.0f * s,
+             r.internetList.y + 18.0f * s + 10.0f * s, r.listSize, muted);
+
+    drawText("Select which highscores should be displayed:",
+             r.difficultyLabel.x, r.difficultyLabel.y, r.bodySize, ink);
+    drawText("Difficulty Level:", r.difficultyCaption.x, r.difficultyCaption.y,
+             r.bodySize, ink);
+    drawText("Select a Date:", r.dateCaption.x, r.dateCaption.y,
+             r.bodySize, ink);
 }
 
 void App::drawHelp() {
@@ -2844,6 +3170,38 @@ void App::drawButton(const UIButton& b) {
                        r.x + r.w - 1, r.y + r.h - 1);
         const float ty = r.y + std::max(0.0f, (r.h - float(b.size) * 1.18f) * 0.5f);
         drawText(b.label, r.x + r.w / 2, ty, b.size, SDL_Color{16, 18, 22, 255}, 1);
+        return;
+    }
+
+    if (b.style == 5) {
+        // DFM radio button: a small white circle with a dark dot when checked.
+        const float rad = std::max(3.0f, float(b.size) * 0.45f);
+        const float cx = r.x + rad + 2.0f;
+        const float cy = r.y + r.h * 0.5f;
+        auto fillCircle = [&](float x, float y, float radius, SDL_Color color) {
+            SDL_SetRenderDrawColor(renderer_, color.r, color.g, color.b, color.a);
+            for (int dy = int(-radius); dy <= int(radius); ++dy) {
+                const float dx = std::sqrt(std::max(0.0f,
+                    radius * radius - float(dy) * float(dy)));
+                SDL_RenderLine(renderer_, x - dx, y + float(dy), x + dx, y + float(dy));
+            }
+        };
+        fillCircle(cx, cy, rad, SDL_Color{250, 250, 250, 255});
+        SDL_SetRenderDrawColor(renderer_, 46, 52, 60, 255);
+        for (int i = 0; i < 20; ++i) {
+            const float a0 = float(i) * 6.2831853f / 20.0f;
+            const float a1 = float(i + 1) * 6.2831853f / 20.0f;
+            SDL_RenderLine(renderer_, cx + std::cos(a0) * rad,
+                           cy + std::sin(a0) * rad,
+                           cx + std::cos(a1) * rad,
+                           cy + std::sin(a1) * rad);
+        }
+        if (b.checked) {
+            fillCircle(cx, cy, rad * 0.45f, SDL_Color{30, 36, 44, 255});
+        }
+        const float ty = r.y + std::max(0.0f, (r.h - float(b.size) * 1.18f) * 0.5f);
+        drawText(b.label, r.x + rad * 2.0f + 6.0f, ty, b.size,
+                 SDL_Color{20, 26, 34, 255});
         return;
     }
 
@@ -3882,6 +4240,7 @@ int App::screenshot(const std::string& path, int mode, uint32_t seed, int moves,
         screen_ = Screen::Settings;
     } else if (screen == "highscores") {
         returnScreen_ = Screen::Menu;
+        highscoreMode_ = std::clamp(mode, 0, 7);
         screen_ = Screen::Highscores;
     } else if (screen == "statistics") {
         screen_ = Screen::Statistics;

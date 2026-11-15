@@ -67,6 +67,9 @@ title, and buttons land exactly on their `.als` rectangles.
       `tools/extract_assets.py` into the git-ignored resources folder.
 - [x] Raise the quiet `plop`/`plop_away` effect gains to 0.85; their source
       peaks (~0.30) are roughly half the other effects.
+- [x] Reproduce `THighScoreForm`: local name/date/points list, difficulty
+      radios, month/all-time filter, and the DFM button strip.  The internet
+      pane is visible but offline.
 
 ## 3. Menu (complete — `m6-menu`)
 
@@ -142,6 +145,9 @@ present for layout fidelity; their deeper behaviour is still approximate.
 - `languages.rc` is still encoded; menu strings are transcribed from the DFM.
 - Native Win32/macOS menus are intentionally not implemented. The rendered
   ribbon is the only menu surface.
+- The highscore internet pane is offline by design.  The `Tname_enter`
+  submission form (e-mail/country for the online top ten) is not used; local
+  scores get the OS user name and today's date.
 
 ## User requests and problems
 - Line checking algorithm is weak. Many cases during gameplay reveal a line that should be cleared but is not.
