@@ -75,8 +75,9 @@ time  = [0,0,0,0,0,0,4,9,15,25]
 combo = [0,0,4,9,15,25,35,50]
 ```
 
-The exact cap behaviour (index 9 vs 10, index 7 vs 8) is implemented as
-`min(index, last)`. A time-mode game with a known sequence would confirm it.
+Resolved: `UpdateScore` clamps `totalBallsDissolved` to 9 and `combocounter`
+to 7 (`min(index, last)`), matching the port.  A live time-mode score sequence
+would still be a nice confirmation, but the code path is unambiguous.
 
 ### RNG sequence
 
@@ -89,41 +90,44 @@ Reproducing a recorded game requires identifying the generator and its seed.
 
 ## Medium priority
 
-### Paint-bucket colour and two-colour repaint
+### Paint-bucket colour and two-colour repaint (resolved)
 
 `TFivepLevel__RandomBallColor` returns `random() % (regularColors - 1)`. The
-port uses that. `TPaintBucketJoker__SetState` writes only the first colour of a
-two-colour ball (`+0x1e8`), leaving the second (`+0x1f0`). The port does the
-same. The visual result when the first colour becomes equal to the second is
-not separately handled.
+port uses that. `TPaintBucketJoker__SetState` (`0x0041979c`) writes only the
+first colour of a two-colour ball (`+0x1e8`), leaving the second (`+0x1f0`).
+The port does the same.  The original has no separate handling for the case
+where the new first colour equals the second; it keeps drawing the fixed
+two-colour sprite, and the port does too.  This is not a port gap.
 
-### Most-frequent-colour tie-breaking
+### Most-frequent-colour tie-breaking (resolved)
 
-`TDissolvedStructure__GetMostFrequentColor` counts both colours and returns
-the first maximum in colour-index order. The port does the same. A row with a
-tie (e.g., equal red and blue) would confirm the order.
+`TDissolvedStructure::GetMostFrequentColor` (`0x004c1f60`) counts both colours
+of every ball in a 100-entry table and scans indices 0..99, keeping the first
+strict maximum.  The tie-break is therefore the **lowest colour index**.  The
+port's `getMostFrequentColor` uses the same first-maximum rule.
 
-### Row colour with multiple candidate colours
+### Row colour with multiple candidate colours (resolved)
 
-A run of two-colour balls can be compatible with two colours. The original
-stores the row colour from the first base-colour ball it sees. The port's
-candidate-set model picks the unique base colour, which is equivalent for
-valid runs. A run with two different base colours is not a valid row, so this
-should not diverge.
+A run of two-colour balls can be compatible with two colours.  The original
+stores the row colour from the first base-colour ball it sees.  The port's
+anchored model uses the anchor ball, which is that first base-colour ball for
+a valid run.  A run with two different base colours is not a valid row, so the
+two models agree on every dissolving structure.
 
-### Score table beyond 16
+### Score table beyond 16 (resolved)
 
-The formula is `3 + 2 + … + (size - 4)`. The port extends it by 13 points per
-extra ball. The original loop is the same formula, so this is safe.
+The formula is `3 + 2 + … + (size - 4)`.  The port extends it by 13 points per
+extra ball.  The original loop is the same formula, so this is safe.
 
 ### Undo
 
 The original's undo restores the board, score, combo, time, preview, and
-schedule. The port now also stores the RNG state, the sub-second time
-accumulator, and the game-over flag, so a redo of the same move produces the
-same spawns. The exact original undo semantics (whether the undo count is
-consumed on a failed undo, and whether undo is allowed after game over) are
-still unverified.
+schedule. The port also stores the RNG state, the sub-second time accumulator,
+and the game-over flag, so a redo of the same move produces the same spawns.
+`--rules-test` now covers the port's bookkeeping: a move snapshots without
+consuming a count, a successful undo consumes one, and an empty stack consumes
+nothing.  Whether the original consumes a count on a **failed** undo and
+whether undo is allowed after game over are still unverified.
 
 ### Game over
 
@@ -141,7 +145,8 @@ reproduced.
 ### Autosave
 
 The original automatically saves the current game on exit and resumes it.
-The port does not yet implement autosave.
+The port implements autosave/resume through `session.txt` (atomic write,
+half-finished moves rejected, settings and highscores stored alongside it).
 
 ## Low priority
 
