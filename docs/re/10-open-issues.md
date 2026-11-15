@@ -501,3 +501,27 @@ The port now uses the original names for the mapped features:
 | `TFivepLevel::RandomBallColor` | `Game::randomBallColor` |
 | `TPropellerJoker` | `PieceKind::Propeller` |
 | `TPaintBucketJoker` | `PieceKind::PaintBucket` |
+
+### 7.7 Latest pass — dynamite, combo, tests, timestep
+
+* **Dynamite row balls.** `TDynamiteJoker::Dissolve` (`0x00419720`) calls
+  `SetStatusForCertainBallColor` (`0x005181d8`) with the row colour and state
+  `6`.  Every ball of that colour is marked, including the row's own balls.
+  The port collects the marked cells before removing the structure, explodes
+  the structure cells that match, and shrinks only the dynamite itself.
+  `--rules-test` asserts six explosions for a four-red-plus-dynamite row.
+* **Combo.** `TFivepStatistics::UpdateScore` (`0x004eab54`) sums all structures
+  and applies `[statistics + 0x1e4]` once to the move total.  The time-mode
+  tables cap at index 9 (balls) and 7 (combo).  The port matches this.
+* **Fan and undo tests.** The fan direction order (N/S/NE/SW/E/W/SE/NW, east
+  before west), a blocked ball with no room, and undo bookkeeping (moves
+  snapshot without consuming, a successful undo consumes one, an empty stack
+  consumes nothing) are now covered by `--rules-test`.
+* **Fixed timestep.** Logic and animations step at 120 Hz from
+  `SDL_GetPerformanceCounter`; rendering is decoupled, and a stalled frame is
+  capped at 250 ms.
+* **Oracle staging.** The level cache, demo start board, factory-probability
+  limitation, and modal-dialog pitfalls are documented in
+  [08 — Live oracle](08-live-oracle.md).  The next capture should stage a
+  propeller/dynamite from the preview queue on a normal `minimumrowsize=5`
+  board.
