@@ -93,6 +93,17 @@ The port now formats with `%d`, centres on both axes, and draws the blue fill
 plus white outline with `drawBitmapTextOutlined()`.  A verified six-ball row
 shows the same `5` in the score box and in the floating score popup.
 
+A pixel check against the live oracle at set3: the original "0" occupies
+x=149..177, y=290..330; "3" has the same box; "23" spans x=139..185.  All are
+centred on `scorex=162`, `scorey=310`.  The port's "0" box is x=148..176,
+y=291..330, i.e. within one pixel.
+
+The combo multiplier uses the LCD font (`set3_lcdfont`, aliased as
+`set3_combofont`) below the score.  The original creates that text through the
+same transform-animation path as the other HUD counters, so it scales/fades in
+instead of swapping.  The port now pops it in over ~0.28 s with a small
+overshoot and fades it out when the streak ends.
+
 ## Score popup
 
 When a move clears a structure, the original shows the points gained as a

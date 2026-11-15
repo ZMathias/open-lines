@@ -444,6 +444,11 @@ private:
     float mouseY_ = 0;
     bool mouseDown_ = false;
     float animTime_ = 0;
+    // Combo multiplier pop-in.  The original creates the multiplier text with
+    // a short transform animation; a raw swap reads as a flicker.
+    int comboDisplay_ = 0;
+    float comboIn_ = 1.0f;
+    float comboOut_ = 0.0f;
     uint32_t nextSeed_ = 1;
 
     std::string dataDir_;
@@ -872,6 +877,9 @@ void App::startGame(int index) {
     game_.setSeed(nextSeed_);
     nextSeed_ = nextSeed_ * 1664525u + 1013904223u;
     game_.start(levels_[selectedLevel_]);
+    comboDisplay_ = 0;
+    comboIn_ = 1.0f;
+    comboOut_ = 0.0f;
     selectedX_ = selectedY_ = -1;
     gameOverHandled_ = false;
     screen_ = Screen::Playing;
@@ -919,6 +927,23 @@ void App::handleGameEvents() {
 
 void App::update(float dt) {
     animTime_ += dt;
+    const int combo = game_.combo();
+    if (combo > 1) {
+        if (combo != comboDisplay_) {
+            comboDisplay_ = combo;
+            comboIn_ = 0.0f;
+            comboOut_ = 0.0f;
+        }
+        comboOut_ = 0.0f;
+        comboIn_ = std::min(1.0f, comboIn_ + dt / 0.28f);
+    } else if (comboDisplay_ > 0) {
+        comboOut_ = std::min(1.0f, comboOut_ + dt / 0.18f);
+        if (comboOut_ >= 1.0f) {
+            comboDisplay_ = 0;
+            comboIn_ = 1.0f;
+            comboOut_ = 0.0f;
+        }
+    }
     if (screen_ == Screen::Playing && !game_.gameOver()) {
         game_.tick(dt);
         handleGameEvents();
@@ -1741,10 +1766,22 @@ void App::drawHud() {
                            scoreScale, SDL_Color{30, 120, 245, 255},
                            SDL_Color{255, 255, 255, 255});
 
-    if (game_.combo() > 1) {
-        const std::string combo = "x" + std::to_string(game_.combo());
-        drawBitmapText(combo, float(L.scoreX) - bitmapWidth(combo, 1.0f) * 0.5f,
-                       float(L.scoreY + 28), 1.0f, SDL_Color{255, 225, 120, 255});
+    if (comboDisplay_ > 1) {
+        const float t = std::clamp(comboIn_, 0.0f, 1.0f);
+        const float c1 = 1.70158f;
+        const float c3 = c1 + 1.0f;
+        const float u = t - 1.0f;
+        const float ease = 1.0f + c3 * u * u * u + c1 * u * u;
+        const float out = 1.0f - comboOut_;
+        const float scale = (0.55f + 0.45f * ease) * (0.85f + 0.15f * out);
+        const float alpha = std::min(1.0f, t * 2.5f) * out;
+        const std::string combo = "x" + std::to_string(comboDisplay_);
+        const float w = bitmapWidth(combo, scale);
+        const float x = float(L.scoreX) - w * 0.5f;
+        const float y = float(L.scoreY + 28) + (1.0f - ease) * 14.0f;
+        const Uint8 a = Uint8(std::clamp(alpha, 0.0f, 1.0f) * 255.0f);
+        drawBitmapText(combo, x + 2.0f, y + 2.0f, scale, SDL_Color{0, 0, 0, Uint8(a * 3 / 5)});
+        drawBitmapText(combo, x, y, scale, SDL_Color{255, 225, 120, a});
     }
 
     if (game_.timeBased()) {
