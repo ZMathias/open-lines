@@ -177,7 +177,7 @@ struct UIButton {
     int size = 14;
     bool visible = true;
     // 0 = legacy panel button, 1 = primary menu action, 2 = secondary menu
-    // action, 3 = compact arrow/mode control.
+    // action, 3 = compact arrow/mode control, 4 = classic game-over bevel.
     int style = 0;
 };
 
@@ -185,6 +185,25 @@ struct UISlider {
     SDL_FRect rect{};
     int id = 0;
     float* value = nullptr;
+};
+
+// The original TGameOverForm is a 333x268 VCL dialog: a 320x119 bitmap at
+// (8,8), two label rows, and OK / More Statistics buttons at (128,240) and
+// (216,240).  Keep that composition but derive every rectangle from the game
+// canvas so the modal scales with set1/set2/set3 instead of staying 333 px.
+struct GameOverRects {
+    SDL_FRect panel{};
+    SDL_FRect image{};
+    SDL_FRect label4{};
+    SDL_FRect label10{};
+    SDL_FRect label1{};
+    SDL_FRect label2{};
+    SDL_FRect ok{};
+    SDL_FRect more{};
+    float scale = 1.0f;
+    int labelSize = 11;
+    int bodySize = 13;
+    int buttonSize = 11;
 };
 
 bool pointInRect(float x, float y, const SDL_FRect& r) {
@@ -340,6 +359,7 @@ private:
     void drawGame();
     void drawPaused();
     void drawGameOver();
+    GameOverRects gameOverRects() const;
     void drawSettings();
     void drawHighscores();
     void drawHelp();
@@ -897,8 +917,8 @@ void App::handleGameEvents() {
         // Selection and movement are silent in the original.  The ball sound
         // belongs to injection (spawn) and removal, not to dragging a ball.
         case Game::Event::Move: break;
-        case Game::Event::Spawn: audio_.play("plop", 0.20f); break;
-        case Game::Event::Clear: audio_.play("plop_away", 0.56f); break;
+        case Game::Event::Spawn: audio_.play("plop", 0.85f); break;
+        case Game::Event::Clear: audio_.play("plop_away", 0.85f); break;
         case Game::Event::Explosion: audio_.play("explode", 0.80f); break;
         case Game::Event::Combo: audio_.play("combo", 0.65f); break;
         case Game::Event::Propeller: audio_.play("fan", 0.75f); break;
@@ -1038,15 +1058,11 @@ void App::buildUI() {
         // paused; Esc resumes.
         break;
     case Screen::GameOver: {
-        const int vw = assets_.layout().backgroundW;
-        const int vh = assets_.layout().backgroundH;
-        const float bw = float(vw) * 0.35f;
-        const float bh = std::max(20.0f, float(vh) * 0.050f);
-        const float bx = (float(vw) - bw) * 0.5f;
-        const int size = std::max(10, int(std::lround(float(vh) * 0.018f)));
-        addButton(bx, float(vh) * 0.52f, bw, bh, "New Game", 500, size);
-        addButton(bx, float(vh) * 0.60f, bw, bh, "Highscores", 502, size);
-        addButton(bx, float(vh) * 0.68f, bw, bh, "Main Menu", 501, size);
+        const GameOverRects r = gameOverRects();
+        addButton(r.ok.x, r.ok.y, r.ok.w, r.ok.h, "OK", 510, r.buttonSize);
+        addButton(r.more.x, r.more.y, r.more.w, r.more.h, "More Statistics", 511,
+                  r.buttonSize);
+        for (UIButton& b : buttons_) b.style = 4;
         break;
     }
     case Screen::Settings: {
@@ -1138,7 +1154,7 @@ void App::onButton(int id) {
 
     if (id == 300) {
         if (game_.undo()) {
-            audio_.play("plop_away", 0.55f);
+            audio_.play("plop_away", 0.85f);
             sessionDirty_ = true;
         } else {
             audio_.play("error", 0.4f);
@@ -1166,9 +1182,20 @@ void App::onButton(int id) {
     if (id == 401) { settingsReturn_ = Screen::Paused; screen_ = Screen::Settings; applyWindowSize(); return; }
     if (id == 402) { screen_ = Screen::Menu; applyWindowSize(); return; }
 
-    if (id == 500) { startGame(selectedLevel_); return; }
-    if (id == 501) { screen_ = Screen::Menu; applyWindowSize(); return; }
-    if (id == 502) { returnScreen_ = Screen::GameOver; screen_ = Screen::Highscores; applyWindowSize(); return; }
+    if (id == 510) {
+        // OK closes the modal and returns to the finished board, matching the
+        // original dialog.  The board ignores clicks because game_.gameOver()
+        // is still set; Game > New Game starts the next run.
+        screen_ = Screen::Playing;
+        applyWindowSize();
+        return;
+    }
+    if (id == 511) {
+        returnScreen_ = Screen::GameOver;
+        screen_ = Screen::Statistics;
+        applyWindowSize();
+        return;
+    }
 
     if (id == 600) { screen_ = settingsReturn_; applyWindowSize(); return; }
     if (id == 603) { fullscreen_ = !fullscreen_; applySettings(); saveSettings(); return; }
@@ -1743,9 +1770,9 @@ void App::drawHud() {
         if (game_.timeBased()) {
             drawCaption("timecaption0", L.timeCaptionX, L.timeCaptionY);
         }
-        if (L.undoCaptionX || L.undoCaptionY) {
-            drawCaption("undocaption0", L.undoCaptionX, L.undoCaptionY);
-        }
+        // 1.81 has no visible undo HUD: the .als still carries undocaption/
+        // undobewell coordinates, but no such bitmap exists and the binary has
+        // no undocaption string or xref.  The keys are legacy data.
         drawCaption(sfxOn_ ? "soundbutton_enabled" : "soundbutton_disabled",
                     L.soundButtonX, L.soundButtonY);
         drawCaption(musicOn_ ? "musicbutton_enabled" : "musicbutton_disabled",
@@ -2522,18 +2549,106 @@ void App::drawPaused() {
              std::max(8, int(14.0f * k)), SDL_Color{180, 195, 215, 235}, 1);
 }
 
+GameOverRects App::gameOverRects() const {
+    // Reference layout is the original VCL client area (333x268).  The set3
+    // canvas is 1273x890, so dividing by that reference gives an exact
+    // one-to-one dialog on set3 and a proportional one on set1/set2.  The 0.7
+    // floor keeps the labels and buttons legible on the 578x404 skin.
+    const int W = assets_.layout().backgroundW;
+    const int H = assets_.layout().backgroundH;
+    GameOverRects r;
+    r.scale = std::max(0.70f, std::min(float(W) / 1273.0f, float(H) / 890.0f));
+    const float s = r.scale;
+
+    r.panel.w = 333.0f * s;
+    r.panel.h = 268.0f * s;
+    r.panel.x = (float(W) - r.panel.w) * 0.5f;
+    r.panel.y = (float(H) - r.panel.h) * 0.5f;
+
+    auto at = [&](float x, float y, float w, float h) {
+        return SDL_FRect{r.panel.x + x * s, r.panel.y + y * s, w * s, h * s};
+    };
+    r.image = at(8, 8, 320, 119);
+    r.label4 = at(8, 136, 124, 15);
+    r.label10 = at(144, 136, 181, 15);
+    r.label1 = at(8, 168, 321, 33);
+    r.label2 = at(8, 208, 321, 25);
+    r.ok = at(128, 240, 75, 25);
+    r.more = at(216, 240, 113, 25);
+
+    r.labelSize = std::max(8, int(std::lround(11.0f * s)));
+    r.bodySize = std::max(9, int(std::lround(13.0f * s)));
+    r.buttonSize = std::max(8, int(std::lround(11.0f * s)));
+    return r;
+}
+
 void App::drawGameOver() {
-    SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 180);
-    SDL_FRect overlay{0, 0, float(viewW_), float(viewH_)};
-    SDL_RenderFillRect(renderer_, &overlay);
-    const float cx = float(viewW_) * 0.5f;
-    const float h = float(viewH_);
-    drawTextShadow("GAME OVER", cx, h * 0.20f,
-                   std::max(18, int(h * 0.047f)), SDL_Color{255, 120, 100, 255}, 1);
-    drawText("Score " + std::to_string(game_.score()), cx, h * 0.32f,
-             std::max(11, int(h * 0.025f)), SDL_Color{255, 255, 255, 255}, 1);
-    drawText("Best " + std::to_string(bestScore(game_.level().handle)), cx, h * 0.38f,
-             std::max(8, int(h * 0.018f)), SDL_Color{255, 225, 120, 255}, 1);
+    const GameOverRects r = gameOverRects();
+    const float s = r.scale;
+
+    // A soft drop shadow replaces the Win32 window frame; no full-canvas dim,
+    // because the original leaves the finished board visible behind the form.
+    SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 100);
+    SDL_FRect shadow{r.panel.x + 4.0f * s, r.panel.y + 5.0f * s,
+                     r.panel.w, r.panel.h};
+    SDL_RenderFillRect(renderer_, &shadow);
+
+    // TGameOverForm.Color = 0x8E6441 (TColor is 0x00BBGGRR), i.e. RGB(65,100,142).
+    SDL_SetRenderDrawColor(renderer_, 65, 100, 142, 255);
+    SDL_RenderFillRect(renderer_, &r.panel);
+    SDL_SetRenderDrawColor(renderer_, 214, 226, 242, 255);
+    SDL_RenderLine(renderer_, r.panel.x, r.panel.y,
+                   r.panel.x + r.panel.w - 1, r.panel.y);
+    SDL_RenderLine(renderer_, r.panel.x, r.panel.y,
+                   r.panel.x, r.panel.y + r.panel.h - 1);
+    SDL_SetRenderDrawColor(renderer_, 18, 28, 45, 255);
+    SDL_RenderLine(renderer_, r.panel.x + r.panel.w - 1, r.panel.y,
+                   r.panel.x + r.panel.w - 1, r.panel.y + r.panel.h - 1);
+    SDL_RenderLine(renderer_, r.panel.x, r.panel.y + r.panel.h - 1,
+                   r.panel.x + r.panel.w - 1, r.panel.y + r.panel.h - 1);
+
+    if (SDL_Texture* art = assets_.gameOverArt()) {
+        SDL_RenderTexture(renderer_, art, nullptr, &r.image);
+    } else {
+        // Text fallback when the runtime bitmap has not been extracted.
+        SDL_SetRenderDrawColor(renderer_, 28, 44, 70, 255);
+        SDL_RenderFillRect(renderer_, &r.image);
+        drawTextShadow("GAME OVER!", r.image.x + r.image.w * 0.5f,
+                       r.image.y + r.image.h * 0.32f,
+                       std::max(16, int(std::lround(30.0f * s))),
+                       SDL_Color{255, 210, 120, 255}, 1);
+    }
+
+    const SDL_Color white{255, 255, 255, 255};
+    const SDL_Color muted{218, 228, 242, 255};
+    const char* moveLabel = "Highest-Scoring Move:";
+    int moveSize = r.labelSize;
+    // The original label is 124 px wide and the value starts at x=144.  Shrink
+    // by a point if the port's TTF metrics would run into the value.
+    while (moveSize > 7 &&
+           textWidth(moveLabel, moveSize) > r.label10.x - r.label4.x - 2.0f) {
+        --moveSize;
+    }
+    auto baseline = [&](const SDL_FRect& box, int size) {
+        return box.y + std::max(0.0f, (box.h - float(size) * 1.18f) * 0.5f);
+    };
+    drawText(moveLabel, r.label4.x + 1.0f * s, baseline(r.label4, moveSize),
+             moveSize, white);
+    drawText(std::to_string(game_.highestMoveScore()) + " Points",
+             r.label10.x + 1.0f * s, baseline(r.label10, moveSize), moveSize, white);
+
+    // Label1/Label2 were left empty by the original at a zero score.  Show the
+    // final score once one exists, plus the local best, without inventing a
+    // highscore-name flow that is not implemented yet.
+    if (game_.score() > 0) {
+        drawText("You scored " + std::to_string(game_.score()) + " points.",
+                 r.label1.x + 1.0f * s, baseline(r.label1, r.bodySize),
+                 r.bodySize, white);
+        drawText("Best: " + std::to_string(std::max(game_.score(),
+                                                   bestScore(game_.level().handle))),
+                 r.label2.x + 1.0f * s, baseline(r.label2, r.labelSize),
+                 r.labelSize, muted);
+    }
 }
 
 void App::drawSettings() {
@@ -2710,6 +2825,25 @@ void App::drawButton(const UIButton& b) {
         SDL_RenderRect(renderer_, &r);
         drawText(b.label, r.x + r.w / 2, r.y + (r.h - b.size) / 2 - 2, b.size,
                  SDL_Color{230, 241, 255, 255}, 1);
+        return;
+    }
+
+    if (b.style == 4) {
+        // Classic bevel used by the original VCL game-over dialog.  This is
+        // still port-rendered, not a native control.
+        SDL_SetRenderDrawColor(renderer_, hover ? 226 : 212, hover ? 221 : 208,
+                               hover ? 210 : 200, 255);
+        SDL_RenderFillRect(renderer_, &r);
+        SDL_SetRenderDrawColor(renderer_, 255, 255, 255, 255);
+        SDL_RenderLine(renderer_, r.x, r.y, r.x + r.w - 1, r.y);
+        SDL_RenderLine(renderer_, r.x, r.y, r.x, r.y + r.h - 1);
+        SDL_SetRenderDrawColor(renderer_, 92, 92, 92, 255);
+        SDL_RenderLine(renderer_, r.x + r.w - 1, r.y,
+                       r.x + r.w - 1, r.y + r.h - 1);
+        SDL_RenderLine(renderer_, r.x, r.y + r.h - 1,
+                       r.x + r.w - 1, r.y + r.h - 1);
+        const float ty = r.y + std::max(0.0f, (r.h - float(b.size) * 1.18f) * 0.5f);
+        drawText(b.label, r.x + r.w / 2, ty, b.size, SDL_Color{16, 18, 22, 255}, 1);
         return;
     }
 
@@ -3025,7 +3159,11 @@ int App::run() {
                 const SDL_Keycode key = e.key.key;
                 const bool ctrl = (e.key.mod & SDL_KMOD_CTRL) != 0;
                 const bool alt = (e.key.mod & SDL_KMOD_ALT) != 0;
-                if (key == SDLK_ESCAPE) {
+                if (screen_ == Screen::GameOver &&
+                    (key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_ESCAPE)) {
+                    // Enter and Esc both dismiss the original modal.
+                    onButton(510);
+                } else if (key == SDLK_ESCAPE) {
                     if (!menuPath_.empty()) closeMenus();
                     else if (screen_ == Screen::Playing) screen_ = Screen::Paused;
                     else if (screen_ == Screen::Paused) screen_ = Screen::Playing;
@@ -3042,7 +3180,7 @@ int App::run() {
                 } else if (ctrl && key == SDLK_Z) {
                     if (screen_ == Screen::Playing) {
                         if (game_.undo()) {
-                            audio_.play("plop_away", 0.55f);
+                            audio_.play("plop_away", 0.85f);
                             sessionDirty_ = true;
                         } else {
                             audio_.play("error", 0.4f);
@@ -3754,6 +3892,19 @@ int App::screenshot(const std::string& path, int mode, uint32_t seed, int moves,
         startGame(mode);
         game_.updateAnimations(2.0f);
         screen_ = Screen::Paused;
+    } else if (screen == "gameover") {
+        // Visual check for the TGameOverForm composition with a non-zero
+        // score, so both label rows are exercised.
+        startGame(mode);
+        game_.debugClearBoard();
+        Piece red;
+        red.kind = PieceKind::Regular;
+        red.color = 2;
+        for (int x = 2; x <= 6; ++x) game_.debugSet(x, 4, red);
+        game_.debugResolve();
+        game_.updateAnimations(2.0f);
+        gameOverHandled_ = true;
+        screen_ = Screen::GameOver;
     } else if (screen == "score") {
         // Visual check for the score digit + glitzern sparkle at its start.
         startGame(mode);
@@ -3823,7 +3974,8 @@ static void printUsage(const char* argv0) {
         "  --mute              Start muted\n"
         "  --screenshot <file> Render one frame to a BMP and exit\n"
         "  --moves <n>         With --screenshot, play n random legal moves first\n"
-        "  --screen <name>     With --screenshot: menu, game, paused, score, settings, highscores, statistics, help\n"
+        "  --screen <name>     With --screenshot: menu, game, paused, gameover, score,\n"
+        "                      settings, highscores, statistics, help\n"
         "  --path-demo         With --screenshot: select a piece and show a light-blue route\n"
         "  --move-demo         With --screenshot: move along a route and capture mid-animation\n"
         "  --menu-path <i,j>   With --screenshot: open a menu path (top,child,...)\n"

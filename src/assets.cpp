@@ -335,6 +335,7 @@ void Assets::destroy() {
     if (title_.tex) SDL_DestroyTexture(title_.tex);
     if (glitzern_.tex) SDL_DestroyTexture(glitzern_.tex);
     if (splash_.tex) SDL_DestroyTexture(splash_.tex);
+    if (gameOver_.tex) SDL_DestroyTexture(gameOver_.tex);
     background_ = {};
     sheet_ = {};
     balls_ = {};
@@ -342,6 +343,7 @@ void Assets::destroy() {
     title_ = {};
     glitzern_ = {};
     splash_ = {};
+    gameOver_ = {};
     sounds_.clear();
     musicData_.clear();
 }
@@ -570,6 +572,9 @@ bool Assets::loadOriginal(SDL_Renderer* renderer, const std::string& dir,
     layout_.undoCaption2000Y = get("undocaption2000y", layout_.undoCaptionY);
     layout_.undoBewellX = get("undobewellx", layout_.undoBewellX);
     layout_.undoBewellY = get("undobewelly", layout_.undoBewellY);
+    // These keys are legacy: 1.81 has no undocaption/undobewell bitmap and the
+    // executable contains no matching string or reference.  They are kept for
+    // data fidelity but are not drawn as a HUD.
 
     layout_.titleX = get("title0x", layout_.titleX);
     layout_.titleY = get("title0y", layout_.titleY);
@@ -722,6 +727,17 @@ bool Assets::loadOriginal(SDL_Renderer* renderer, const std::string& dir,
         if (splash_.tex) SDL_SetTextureScaleMode(splash_.tex, SDL_SCALEMODE_LINEAR);
         splash_.w = splash.w;
         splash_.h = splash.h;
+    }
+
+    // "Game Over!" banner extracted from TGAMEOVERFORM.Image1.Picture.  It is
+    // a runtime JPEG rather than a file in resources/, so a missing copy only
+    // disables the bitmap and leaves the text fallback in drawGameOver().
+    Image gameOver;
+    if (loadImage(resDir + "gameover.jpg", gameOver)) {
+        gameOver_.tex = makeTexture(renderer, gameOver.px.data(), gameOver.w, gameOver.h,
+                                    SDL_SCALEMODE_LINEAR);
+        gameOver_.w = gameOver.w;
+        gameOver_.h = gameOver.h;
     }
 
     // Sounds

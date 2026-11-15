@@ -110,6 +110,7 @@ public:
     SDL_Texture* glitzernTexture() const { return glitzern_.tex; }
     const Texture& glitzernTextureSize() const { return glitzern_; }
     SDL_Texture* splash() const { return splash_.tex; }
+    SDL_Texture* gameOverArt() const { return gameOver_.tex; }
     const Texture& backgroundTexture() const { return background_; }
     const Texture& ballTexture() const { return balls_; }
     const Texture& fontTexture() const { return font_; }
@@ -140,6 +141,8 @@ private:
     Texture title_;
     Texture glitzern_; // additive sparkle for the dissolve animation
     Texture splash_;
+    // Runtime 320x119 "Game Over!" banner recovered from TGAMEOVERFORM.
+    Texture gameOver_;
     std::map<std::string, SoundData> sounds_;
     std::vector<uint8_t> musicData_;
 };

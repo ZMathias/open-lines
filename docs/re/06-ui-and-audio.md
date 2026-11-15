@@ -125,6 +125,12 @@ The port maps the same events to the same files. `TFivepGame__ShowScore`
 (`0x004a2a7c`) is also where the combo sound is chosen: it plays `combo.ogg`
 when the combo counter is greater than 1.
 
+Measured source peaks are `plop` 0.299, `plop_away` 0.295, `combo` 0.573,
+`explode` 0.631, `fan` 0.740, `hourglass` 0.820, `splash` 0.793, `error`
+0.286, and `timeout` 0.631.  The plop effects are intrinsically about half as
+loud as the others, so the port plays both at gain 0.85 instead of the old
+0.20/0.56 attenuation.  Audible balance still needs a playtest pass.
+
 ## Music
 
 `Cosmic.XM` is a FastTracker II module. The original plays it through BASS.

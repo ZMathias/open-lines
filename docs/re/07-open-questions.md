@@ -136,11 +136,28 @@ consuming a count, a successful undo consumes one, and an empty stack consumes
 nothing.  Whether the original consumes a count on a **failed** undo and
 whether undo is allowed after game over are still unverified.
 
+**No visible undo HUD (resolved).**  `Blue Star_Set3.als` still contains
+`set3_undocaption0x/y = 80,669` and `set3_undobewellx/y = 37,643`, but the
+resources contain no `undocaption` or `undobewell` bitmap, and the 1.81
+executable has no `undocaption` string and no xref to one.  Only `startundo`
+and `currentundo` appear, in level parsing.  The keys are legacy data from an
+earlier layout; the port parses them for completeness but draws no undo
+caption.  Undo remains keyboard-only (Ctrl+Z) with the count in the saved
+session.
+
 ### Game over
 
 The original ends the game when the board is full. The port also ends when the
 board is full. It does not check “no legal moves”, which the original does not
 appear to do either.
+
+The port now reproduces the `TGameOverForm` modal from the original runtime
+bitmap and DFM geometry.  The exact OK → highscore-name-entry → highscore-list
+flow is still simplified: the port inserts an anonymous top-ten score when
+the game ends, OK dismisses the modal to the finished board, and More
+Statistics opens the statistics screen.  A real oracle game cannot currently
+be started in either install (Game > New Game immediately shows Game Over),
+so the score/name-entry path remains unverified.
 
 ### Highscores and statistics
 
@@ -176,9 +193,9 @@ The VCL forms (menu, game over, statistics, highscores, custom mode) are
 `RT_RCDATA` resources inside the executable.  They have been extracted and
 decoded; see [11 — DFM resources](11-dfm-resources.md) for the resource table,
 the exact main-menu captions, and the game-over/statistics/highscore control
-layouts.  The port matches the top-level menu captions and difficulty names;
-the game-over and statistics forms remain reconstructions until the live
-oracle pass captures their runtime bitmaps.
+layouts.  The port matches the top-level menu captions and difficulty names.
+The game-over form now uses its runtime 320x119 bitmap and DFM geometry; the
+statistics charts and the highscore list view remain reconstructions.
 
 ### Custom mode ranges
 

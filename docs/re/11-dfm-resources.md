@@ -86,7 +86,8 @@ Useful ids: 5 `Game Settings`, 6 `Game Mode`, 27 `Regular Lite Edition`,
 
 ## Game Over
 
-`TGAMEOVERFORM` is a 339x235 dialog:
+`TGAMEOVERFORM` is a 333x268 client area (the live window measures about
+339x295 including the Win32 border and title bar):
 
 | Control | Position | Caption |
 | --- | --- | --- |
@@ -95,12 +96,24 @@ Useful ids: 5 `Game Settings`, 6 `Game Mode`, 27 `Regular Lite Edition`,
 | `Label10` | 144,136 | value |
 | `Label1` | 8,168 321x33 | score |
 | `Label2` | 8,208 321x25 | best / message |
-| `Button1` | 128,240 75x25 | tag 64 |
+| `Button1` | 128,240 75x25 | tag 64 (OK) |
 | `Button2` | 216,240 113x25 | `More Statistics` |
 
-The port currently draws a full-canvas overlay rather than this dialog.  The
-overlay is a deliberate reconstruction until the live-oracle pass captures the
-runtime bitmap and the button behaviour.
+`Image1.Picture.Data` is a Delphi `TJPEGImage` stream: a short string
+`TJPEGImage`, a 32-bit payload length, then a 320x119 JPEG.  It is not a file
+in `resources/`; `tools/extract_assets.py` unpacks the shipped UPX executable
+temporarily, walks the `RT_RCDATA` tree, finds `TGameOverForm`, and writes the
+JPEG to `resources/gameover.jpg` (10,067 bytes).  Pass `--upx` when the
+unpacker is not on `PATH`.
+
+The port draws this composition proportionally inside the game canvas: the
+reference 333x268 rectangle is scaled by the skin size (with a 0.70 floor for
+set1), the bitmap is blitted into the image rectangle, and the two buttons are
+port-rendered bevels rather than native VCL controls.  At set3 the result is
+1:1 with the original dialog.  OK closes the modal to the finished board;
+More Statistics opens the statistics screen.  The original runtime bug where
+`Label10` overlaps the end of `Label4` is not reproduced: the label shrinks a
+point when needed so both strings stay readable.
 
 ## Statistics
 

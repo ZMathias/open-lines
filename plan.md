@@ -47,9 +47,11 @@ title, and buttons land exactly on their `.als` rectangles.
 
 - [x] Draw the set3 background at 1:1.
 - [x] Draw the exact `.als` HUD: score caption + number, preview caption +
-      balls, time caption + number, time bewell, undo caption/count, sound and
-      music buttons, title.  Captions are blitted from the layout sheet at
-      their native rectangles; numbers use the bitmap font.
+      balls, time caption + number, time bewell, sound and music buttons,
+      title.  Captions are blitted from the layout sheet at their native
+      rectangles; numbers use the bitmap font.  The set3 `.als` still contains
+      `undocaption`/`undobewell` keys, but 1.81 has no such bitmap or binary
+      string, so no undo caption is drawn.
 - [x] Remove the modern `Undo`, `Pause`, `Menu`, `SFX`, and `Music` buttons.
 - [x] Use the original sound/music button sprites as clickable hotspots and
       keep keyboard shortcuts.
@@ -59,6 +61,12 @@ title, and buttons land exactly on their `.als` rectangles.
 - [x] Centre preview balls on `previewX` instead of using it as a left edge.
 - [x] Resolve matches only when the moving ball reaches its destination; the
       row stays on the board for the whole move animation.
+- [x] Replace the game-over overlay with the `TGameOverForm` composition: the
+      runtime 320x119 JPEG, proportional 333x268 reference geometry, highest
+      scoring move, OK, and More Statistics.  The bitmap is extracted by
+      `tools/extract_assets.py` into the git-ignored resources folder.
+- [x] Raise the quiet `plop`/`plop_away` effect gains to 0.85; their source
+      peaks (~0.30) are roughly half the other effects.
 
 ## 3. Menu (complete — `m6-menu`)
 
@@ -116,9 +124,9 @@ present for layout fidelity; their deeper behaviour is still approximate.
 
 ## 6. Verification and milestones
 
-- [x] Screenshots: menu, mode select, gameplay, settings, highscores, help,
-      time mode.  `--screenshot --screen ...` covers each screen at any
-      display size.
+- [x] Screenshots: menu, mode select, gameplay, paused, game over, settings,
+      highscores, help, time mode.  `--screenshot --screen ...` covers each
+      screen at any display size.
 - [x] `--rules-test`: scoring, specials, fan one-ball/first-direction/no-room,
       undo, dynamite row balls, RNG reproducibility, statistics counters and
       undo restore.
@@ -165,3 +173,10 @@ present for layout fidelity; their deeper behaviour is still approximate.
     stage the special from the preview queue.
 - Also rework score rendering
 - Ball pop-in and pop-out sound effects are really quiet
+  - Fixed: `plop`/`plop_away` source peaks are only ~0.30, and the port was
+    attenuating them to 0.20/0.56.  Both now play at 0.85, in line with the
+    other effects.
+- The game-over screen does not look like the original
+  - Fixed: it now uses the extracted runtime `Game Over!` JPEG and the
+    `TGameOverForm` label/button geometry, scaled proportionally inside the
+    canvas.
