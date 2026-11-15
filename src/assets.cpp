@@ -717,6 +717,9 @@ bool Assets::loadOriginal(SDL_Renderer* renderer, const std::string& dir,
     Image splash;
     if (loadImage(resDir + "splashscreen0.jpg", splash)) {
         splash_.tex = makeTexture(renderer, splash.px.data(), splash.w, splash.h);
+        // The splash is a rendered JPEG, not pixel art; smooth scaling keeps it
+        // from looking blocky when the launcher fills a 4K window.
+        if (splash_.tex) SDL_SetTextureScaleMode(splash_.tex, SDL_SCALEMODE_LINEAR);
         splash_.w = splash.w;
         splash_.h = splash.h;
     }

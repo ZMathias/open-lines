@@ -473,13 +473,19 @@ keeps it opaque until the last 10 %, and runs the sparkle from the popup timer.
 
 ### 7.4 Proportional UI
 
-The launcher and modal dialogs now render at an integer UI scale
-(`uiScale_ = min(usableW/650, usableH/490)`, capped at 4) and rasterise the UI
-font at that scale, so text is native-resolution instead of an upscaled bitmap.
-At 1920×1080 the launcher is 1300×980; at 3840×2160 it is 2600×1960.  The game
-canvas is untouched: it keeps native set3 size and is presented with an integer
-nearest-neighbour transform.  `toLogical()` divides by both the present scale
-and the UI scale so clicks remain correct.
+The launcher and modal dialogs use a continuous UI scale
+(`min(windowW/650, windowH/490)`) and derive their logical canvas from the
+window, so the UI fills the available space instead of sitting in a fixed
+650×490 box.  The launcher picks a vertical composition for 4:3 windows and a
+two-column splash/actions composition for wide windows; dialog panels, rows,
+and buttons are positioned as fractions of the logical canvas.  The UI font
+and vector edges are rasterised at the window resolution.
+
+The game canvas is untouched: it keeps native set3 size and is presented with
+an integer nearest-neighbour transform.  The in-game ribbon is drawn in the
+same integer-scaled frame as the board, so it stays crisp at 4K while the
+board pixels remain an exact integer upscale.  `toLogical()` divides by both
+the present scale and the UI scale so clicks remain correct.
 
 ### 7.5 Native menus
 

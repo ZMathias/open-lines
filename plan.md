@@ -62,7 +62,8 @@ title, and buttons land exactly on their `.als` rectangles.
 ## 3. Menu (complete — `m6-menu`)
 
 - [x] Replace the dark-panel menu with the original `TMainForm` composition:
-      650x490 black window, 400x240 splash, and the DFM menu bar.
+      splash, mode selector, and the DFM menu bar.  The 650x490 composition is
+      now the 4:3 baseline; wide windows switch to a two-column layout.
 - [x] Implement the exact menu captions/shortcuts: `Game`, `Game Difficulty`,
       `Graphics Settings`, `Sound Volume`, `Help`.
 - [x] Remove the invented `Select Mode` screen; mode selection is the
@@ -134,11 +135,15 @@ present for layout fidelity; their deeper behaviour is still approximate.
     `TAbstractBoard::SearchAndDissolveRow`, so a joker next to an incompatible
     ball still completes the coloured run on its other side.
 - Interface is brittle and does not adapt to changing screen space. It should be a flexible layout and not a fixed "x" pixel width and height.
-  - The launcher and dialogs now render at an integer UI scale derived from the
-    usable display (650x490 → 1300x980 at 1080p, 2600x1960 at 4K) with fonts
-    rasterised at that scale. The game canvas remains native and pixel-perfect.
+  - The launcher and dialogs now use a continuous UI scale and a logical
+    canvas derived from the window, so they fill the available space. The
+    launcher switches between a vertical 4:3 composition and a two-column
+    wide composition; dialogs size their panels and rows proportionally.
+    The game canvas remains native and pixel-perfect.
 - The menu layout looks okay but rendering is dogshit for the menu. Pixelated and really unflexible. It should take up proportional space not fixed height or width.
-  - Addressed by the integer UI scale; text is no longer an upscaled bitmap.
+  - Addressed by the continuous UI scale and proportional layout; text and
+    vector edges are rasterised at the window resolution, and the ribbon is
+    rendered at the same integer scale as the board (crisp at 4K).
 - The exact animations and sound effects played for all jokers must be investigated.
   - Mapped in `docs/re/03-balls-and-specials.md`: plop 16 steps/0.73 s,
     propeller 5-frame loop, glitzern2 dissolve 12+12 steps, dynamite
