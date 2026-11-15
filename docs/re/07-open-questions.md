@@ -17,7 +17,26 @@ the generic dissolve slot `+0x48`; the exact callback that invokes `+0x50`
 behaviour and timing now match.
 
 **Next step:** set a breakpoint on `0x00419f90` in the original and dissolve a
-fan; inspect the call stack.
+fan; inspect the call stack.  A live capture is currently blocked by the level
+staging problem documented in
+[08 — Live oracle](08-live-oracle.md#oracle-harness-level-cache-and-special-piece-staging):
+the built-in factory ignores the XML probability fields, and the auto-start
+board is a demo, so the special has to come from the preview queue.
+
+### Dynamite row balls
+
+`TDynamiteJoker::Dissolve` (`0x00419720`) calls
+`TAbstractBoard::SetStatusForCertainBallColor` (`0x005181d8`) with the row's
+most-frequent colour and state `6`.  The function marks **every** ball of that
+colour, including the row's own balls.  State `6` is the fireball state, so the
+row balls explode rather than shrink.  The port now collects the marked cells
+before removing the structure, explodes the structure cells that match, and
+shrinks only the dynamite itself.  The `--rules-test` case checks six
+explosions for a four-red-plus-dynamite row with two extra red balls.
+
+**Open:** whether the original also adds the normal shrink effect to the row
+balls after the fireball (two overlapping animations).  The board update order
+suggests the fireball wins; a live capture would confirm it.
 
 ### Combo persistence
 

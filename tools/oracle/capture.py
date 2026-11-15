@@ -25,13 +25,23 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-NAMES = [
-    "yellow", "white", "twocolorredorange", "twocolorgreenyellow",
-    "twocolorbluewhite", "green", "red", "purple", "orange", "lblue",
-    "joker", "black", "3x", "6x", "9x", "dynamite", "eimer", "blue",
+# Explicit atlas cells for the set3 80x80 ball sheet.  The first three rows
+# are the pieces the port already detected; the last rows add the propeller,
+# hourglass, and magnet so a patched oracle level can be recognised.
+SPRITE_CELLS = [
+    ("yellow", 0, 0), ("white", 1, 0), ("twocolorredorange", 2, 0),
+    ("twocolorgreenyellow", 3, 0), ("twocolorbluewhite", 4, 0), ("green", 5, 0),
+    ("red", 0, 1), ("purple", 1, 1), ("orange", 2, 1), ("lblue", 3, 1),
+    ("joker", 4, 1), ("black", 5, 1),
+    ("3x", 0, 2), ("6x", 1, 2), ("9x", 2, 2), ("dynamite", 3, 2),
+    ("eimer", 4, 2), ("blue", 5, 2),
+    ("hourglass", 3, 5), ("propeller0", 4, 5), ("propeller1", 5, 5),
+    ("propeller2", 0, 6), ("propeller3", 1, 6), ("propeller4", 2, 6),
+    ("magnet", 3, 6),
 ]
 COLORS = {"yellow", "white", "red", "green", "orange", "blue", "purple", "lblue", "black"}
-WILD = {"joker", "3x", "6x", "9x", "dynamite", "eimer"}
+WILD = {"joker", "3x", "6x", "9x", "dynamite", "eimer", "hourglass", "magnet",
+        "propeller0", "propeller1", "propeller2", "propeller3", "propeller4"}
 TWO = {
     "twocolorredorange": {"red", "orange"},
     "twocolorgreenyellow": {"green", "yellow"},
@@ -50,8 +60,8 @@ def default_atlas() -> Path:
 def load_sprites(atlas: Path):
     sheet = np.array(Image.open(atlas).convert("RGBA")).astype(np.int16)
     out = []
-    for i, name in enumerate(NAMES):
-        x, y = (i % 6) * 80, (i // 6) * 80
+    for name, col, row in SPRITE_CELLS:
+        x, y = col * 80, row * 80
         s = sheet[y:y + 80, x:x + 80]
         out.append((name, s[:, :, :3], s[:, :, 3] > 128))
     return out

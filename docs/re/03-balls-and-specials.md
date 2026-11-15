@@ -111,15 +111,22 @@ return 3, 6, or 9. Therefore:
 1. `TDissolvedStructure::GetMostFrequentColor` (`0x004c1f60`) counts both
    colours of every coloured ball in the dissolved row and returns the most
    frequent colour (first maximum).
-2. `TAbstractBoard::ExplodeColor` (`0x005181d8`) walks the whole board and
-   removes every ball whose first or second colour equals that colour.
-3. The exploded balls do **not** score. Only the original row scores.
+2. `TDynamiteJoker::Dissolve` (`0x00419720`) calls
+   `TAbstractBoard::SetStatusForCertainBallColor` (`0x005181d8`) with that
+   colour and state `6`. The function walks the whole board and calls
+   `TColoredBall::SetState(6)` on every ball whose first or second colour
+   equals the colour. State `6` is the fireball state.
+3. The marked balls are removed by the board update and play the 14-frame
+   explosion. This includes the **balls of the row itself**: the four red row
+   balls in a red row with dynamite are marked and explode instead of using
+   the normal shrink dissolve.
+4. The exploded balls do **not** score. Only the original row scores.
 
 Two-colour balls containing the colour are removed too. Jokers and other
 specials are not removed unless they were in the original row.
 
-The port plays `explode.ogg` and spawns an explosion animation on every
-removed ball.
+The port collects the marked cells before removing the structure, explodes
+the structure cells that match, and shrinks only the dynamite itself.
 
 ## Paint bucket
 

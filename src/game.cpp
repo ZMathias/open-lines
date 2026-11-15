@@ -564,37 +564,55 @@ bool Game::searchAndDissolveRows() {
             if (hasDynamite) dynamiteColors.push_back(getMostFrequentColor(s.cells));
         }
 
+        // TDynamiteJoker::Dissolve (0x00419720) calls
+        // TAbstractBoard::SetStatusForCertainBallColor(mostFrequentColor, 6),
+        // which sets state 6 on *every* ball of that colour, including the
+        // balls of the row itself.  State 6 is the fireball state, so the row
+        // balls explode too; they do not use the normal shrink dissolve.
+        auto matchesDynamiteColor = [](const Piece& p, int color) {
+            return (p.kind == PieceKind::Regular && p.color == color) ||
+                   (p.kind == PieceKind::TwoColor &&
+                    (p.color == color || p.color2 == color));
+        };
+        std::vector<Cell> explosionCells;
+        auto isExplosionCell = [&](int x, int y) {
+            for (const Cell& c : explosionCells) {
+                if (c.x == x && c.y == y) return true;
+            }
+            return false;
+        };
+        for (int color : dynamiteColors) {
+            for (int y = 0; y < N; ++y) {
+                for (int x = 0; x < N; ++x) {
+                    if (matchesDynamiteColor(board_[y][x], color) &&
+                        !isExplosionCell(x, y)) {
+                        explosionCells.push_back({x, y});
+                    }
+                }
+            }
+        }
+
         for (const DissolvedStructure& s : structures) {
             for (const Cell& c : s.cells) {
                 Piece p = board_[c.y][c.x];
                 board_[c.y][c.x] = Piece{};
-                // Normal clears shrink and sparkle; only dynamite uses the
-                // 14-frame fireball explosion (verified against the oracle).
-                dissolves_.push_back({c.x, c.y, p, 0});
+                if (isExplosionCell(c.x, c.y)) addExplosion(c.x, c.y);
+                else dissolves_.push_back({c.x, c.y, p, 0});
             }
             // TDissolvedStructure plays plop_away (or explode) once per
             // dissolved structure, not once per ball or per resolve pass.
             events_.push_back(Event::Clear);
         }
 
-        // Dynamite removes every remaining ball of the chosen colour(s).
-        for (int color : dynamiteColors) {
-            bool exploded = false;
-            for (int y = 0; y < N; ++y) {
-                for (int x = 0; x < N; ++x) {
-                    const Piece& p = board_[y][x];
-                    if (p.empty()) continue;
-                    if ((p.kind == PieceKind::Regular && p.color == color) ||
-                        (p.kind == PieceKind::TwoColor &&
-                         (p.color == color || p.color2 == color))) {
-                        board_[y][x] = Piece{};
-                        addExplosion(x, y);
-                        exploded = true;
-                    }
-                }
-            }
-            if (exploded) events_.push_back(Event::Explosion);
+        // Remove the rest of the marked colour(s); the structure cells were
+        // already removed above.
+        bool exploded = !explosionCells.empty();
+        for (const Cell& c : explosionCells) {
+            if (board_[c.y][c.x].empty()) continue;
+            board_[c.y][c.x] = Piece{};
+            addExplosion(c.x, c.y);
         }
+        if (exploded) events_.push_back(Event::Explosion);
 
         for (const Cell& b : bucketCells) paintBucketSetState(b);
         if (!bucketCells.empty()) events_.push_back(Event::PaintBucket);

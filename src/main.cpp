@@ -3066,6 +3066,12 @@ int App::rulesTest() {
         check(g.at(8, 8).empty(), "dynamite removes a matching two-colour ball");
         check(g.at(8, 7).empty(), "dynamite removes a matching regular ball");
         check(!g.at(8, 6).empty(), "dynamite keeps unrelated colours");
+        // SetStatusForCertainBallColor marks every red ball, including the
+        // four row balls.  They explode instead of shrinking.
+        check(g.explosions().size() == 6,
+              "dynamite explodes the row balls too");
+        check(g.dissolves().size() == 1,
+              "only the dynamite itself uses the shrink dissolve");
     }
     // A completed row must not disappear until the moving ball arrives.
     {

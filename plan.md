@@ -133,3 +133,13 @@ present for layout fidelity; their deeper behaviour is still approximate.
   - Mapped in `docs/re/03-balls-and-specials.md`: plop 16 steps/0.73 s,
     propeller 5-frame loop, glitzern2 dissolve 12+12 steps, dynamite
     14-frame explosion (~0.64 s), fan `pushmotor`.
+  - Dynamite now marks **every** ball of the row colour with state 6
+    (`SetStatusForCertainBallColor`), so the row balls explode too; the port
+    no longer shrinks them.  `--rules-test` asserts six explosions for a
+    four-red-plus-dynamite row.
+  - Live capture of a fan slide / fireball is still open.  The oracle harness
+    notes (registry level cache, demo start board, modal dialogs, factory
+    probabilities) are in `docs/re/08-live-oracle.md`; the next attempt should
+    stage the special from the preview queue.
+- Also rework score rendering
+- Ball pop-in and pop-out sound effects are really quiet

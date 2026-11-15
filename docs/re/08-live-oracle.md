@@ -373,3 +373,64 @@ reuse that name without confirming the drawing path.
 * Crowded-board queue growth beyond 9; the port models leftovers + refill.
 * Time-mode HUD (time caption, bewell) and undo-count rendering.
 * Whether the original's `Style` menu ever has more than `Blue Star`.
+
+## Oracle harness: level cache and special-piece staging
+
+The 2026-11-15 session tried to record a live propeller slide and dynamite
+explosion.  The capture itself is sound (`tools/oracle/record_move.py` records
+30 fps XWD frames), but staging a special on demand exposed several behaviours
+that the harness must account for.
+
+### Levels are cached in the registry
+
+`HKCU\Software\lazyware\al` stores the level container and the current game.
+Editing `fpl/reslevN.fpl` has **no effect** until that key is deleted; the game
+then rebuilds the container from the `.fpl`/`.fpt` files on the next start.
+Deleting the key also resets the first-run state, so the "How to Play" window
+appears and must be closed before the board is usable.
+
+### The auto-start board is not the real game
+
+On launch the game shows a small demo/tutorial board (five balls, no score).
+`Game > New Game` is the only reliable way to start the patched level.  The
+keyboard accelerator (`Alt+G`, `Return`) did not start a new game while a modal
+dialog was open; clicking the menu with the mouse did.  The harness should
+always use the mouse path and verify that no `Game Over` window exists.
+
+### Which fields apply
+
+`i_startballs` and `i_minimumrowsize` are applied.  A level patched to
+`startballs=30` produced 25–28 balls; `minimumrowsize=2` produced the expected
+short rows.  The factory probability fields (`i_propellerprob`,
+`i_dynamiteprob`, …) did **not** produce a special-heavy board even at 100:
+the boards still had only the usual one or two propellers.  Patching the
+constructor defaults in the unpacked executable had no effect either, so the
+factory used by the built-in modes is not the one rebuilt from the XML fields.
+Special pieces therefore have to be staged through normal play (the preview
+queue) or by patching the factory itself.
+
+### Focus and modal dialogs
+
+The original scans the board when the window regains focus or resumes.  A line
+that is already present is consumed **instantly** on focus, without animation.
+A capture must keep the game focused from before the move until after the
+burst, and must release any mouse button left down by an interrupted drag.
+
+`Game Over` is a modal window at `(630,482)` size `339x235`; its button is at
+`(798,698)`.  It leads to the `Well Done!` high-score dialog, which needs a name
+typed and `Return`.  The `Arcade Lines Highscores` window then needs
+`Escape`/`Return` to return to the game.  A modal dialog silently swallows the
+drag events, which looks like a broken capture.
+
+### Propeller idle sprite
+
+The demo board with a block of propellers shows a **static** propeller sprite
+(`propeller2` for the whole 3 s capture).  The 5-frame `set3_propeller_active`
+loop is only played by an active in-game propeller, so it cannot be measured
+from that board.
+
+**Next step:** stage a special through the preview queue.  `capture.py` already
+locates the preview bands; the first preview ball can be matched against the
+atlas.  Place a preview propeller into a 4-of-5 line and record the burst, or
+place a preview dynamite into a 5-line.  A normal `minimumrowsize=5` board keeps
+the game stable while the move is prepared.
