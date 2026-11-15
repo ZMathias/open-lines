@@ -38,20 +38,31 @@ explosions for a four-red-plus-dynamite row with two extra red balls.
 balls after the fireball (two overlapping animations).  The board update order
 suggests the fireball wins; a live capture would confirm it.
 
-### Combo persistence
+### Combo persistence (resolved)
 
-The binary increments `TFivepStatistics + 0x1e4` per dissolved structure and
-multiplies the whole move by it. `TFivepStatistics__EndMove` resets it when a
-move produces no row. The port models this as a streak that persists across
-clearing moves.
+`TFivepStatistics::UpdateScore` (`0x004eab54`) walks every dissolved structure,
+sums each structure's base score into one accumulator, and only then applies
+the combo multiplier:
 
-The strategy text says “second line doubled, third tripled”, which could also
-mean the multiplier applies per row within a move. The binary's `UpdateScore`
-applies it to the sum. A controlled experiment (clear two rows in one move and
-read the score) would settle it.
+```text
+total = sum(baseScore(structure))
+total *= [statistics + 0x1e4]     // combocounter
+[statistics + 0x1dc] += total     // currentscore
+```
 
-**Next step:** use the original's score display with a known board, or trace
-`UpdateScore` with two structures.
+So the multiplier is **per move, not per row**: clearing two rows in one move
+gives `(row1 + row2) * 2`, not `row1 * 1 + row2 * 2`.  The port already models
+this.  The time-mode bonus is added after the multiplier:
+
+```text
+timeTable[min(totalBallsDissolved, 9)]
+comboTable[min(combocounter, 7)]  // only when combocounter > 1
+```
+
+The tables have at least 10 and 8 entries; the caps are index 9 and 7.  The
+port uses the same caps.  The only remaining question is the exact reset point
+of `[statistics + 0x1e4]`; the port resets the streak when a move produces no
+row, which matches the observed behaviour.
 
 ### Time bonus indexing
 

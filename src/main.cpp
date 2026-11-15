@@ -3021,6 +3021,36 @@ int App::rulesTest() {
               "fan blows ball to far end");
         check(g.at(0, 2).empty(), "fan vacates origin");
     }
+    // Fan direction order: N, S, NE, SW, E, W, SE, NW.  E is checked before
+    // W, so the east ball is blown and the west ball stays.
+    {
+        Game g; g.start(base()); g.debugClearBoard();
+        for (int y = 0; y < 4; ++y) g.debugSet(4, y, reg(2));
+        g.debugSet(4, 4, kind(PieceKind::Propeller));
+        g.debugSet(5, 4, reg(1)); // east
+        g.debugSet(3, 4, reg(1)); // west
+        g.debugResolve();
+        check(g.at(8, 4).kind == PieceKind::Regular && g.at(8, 4).color == 1,
+              "fan checks east before west");
+        check(g.at(5, 4).empty(), "fan vacates the east ball's origin");
+        check(g.at(3, 4).kind == PieceKind::Regular && g.at(3, 4).color == 1,
+              "fan leaves the west ball alone");
+    }
+    // A ball with no empty cell beyond it cannot be blown; the fan does not
+    // fall through to a different direction that has no ball either.
+    {
+        Game g; g.start(base()); g.debugClearBoard();
+        for (int y = 0; y < 4; ++y) g.debugSet(4, y, reg(2));
+        g.debugSet(4, 4, kind(PieceKind::Propeller));
+        g.debugSet(5, 4, reg(1));            // east ball
+        g.debugSet(6, 4, reg(3));            // blockers: no room beyond
+        g.debugSet(7, 4, reg(3));
+        g.debugSet(8, 4, reg(3));
+        g.debugResolve();
+        check(g.at(5, 4).kind == PieceKind::Regular && g.at(5, 4).color == 1,
+              "fan does not blow a ball with no room");
+        check(g.propellerPushes().empty(), "no-room fan emits no push");
+    }
     // Bucket repaints the 5x5 area and leaves far pieces alone.
     {
         Game g; g.start(base()); g.debugClearBoard();
@@ -3087,6 +3117,24 @@ int App::rulesTest() {
         check(g.at(1, 0).empty(), "row clears on arrival");
         check(g.score() == 3, "score applied on arrival");
         std::printf("deferred-clear: row survives animation, clears on arrival\n");
+    }
+    // Undo: a move snapshots the board without consuming a count; a successful
+    // undo consumes one, and an empty stack does not consume anything.
+    {
+        Game g; g.start(base()); g.debugClearBoard();
+        g.debugSet(0, 0, reg(2));
+        const int startUndo = g.undoLeft();
+        check(g.move(0, 0, 1, 0), "undo test move accepted");
+        g.updateAnimations(g.moveAnim().duration + 0.01f);
+        check(g.undoLeft() == startUndo, "a move does not consume an undo");
+        check(g.undo(), "undo accepted");
+        check(g.at(0, 0).kind == PieceKind::Regular && g.at(0, 0).color == 2,
+              "undo restores the moved ball");
+        check(g.at(1, 0).empty(), "undo clears the destination");
+        check(g.undoLeft() == startUndo - 1, "undo consumes one");
+        check(!g.undo(), "empty undo stack is rejected");
+        check(g.undoLeft() == startUndo - 1,
+              "failed undo does not consume a count");
     }
 
     // The schedule advances on clears too; a clear does not refill the queue.
