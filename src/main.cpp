@@ -2898,6 +2898,79 @@ int App::rulesTest() {
         return l;
     };
 
+    // The original RNG is the compiler runtime's 32-bit LCG.  srand() stores
+    // the seed and advances once, so the first rand() after srand(1) is 130.
+    {
+        OriginalRng r;
+        r.srand(1);
+        check(r.state == 0x015A4E36u, "srand advances the LCG once");
+        const uint32_t expected[] = {130, 10982, 1090, 11656, 7117, 17595};
+        bool sequence = true;
+        for (uint32_t value : expected) {
+            if (r.next() != value) sequence = false;
+        }
+        check(sequence, "LCG sequence matches the original rand()");
+    }
+
+    // A fixed seed must reproduce the whole start position, including the
+    // preview queue, because every draw goes through the same generator.
+    {
+        LevelData l = base();
+        l.startBalls = 9;
+        l.startNewBallsPerMove = 3;
+        Game a;
+        a.setSeed(1234);
+        a.start(l);
+        Game b;
+        b.setSeed(1234);
+        b.start(l);
+        bool same = true;
+        for (int y = 0; y < Game::N; ++y) {
+            for (int x = 0; x < Game::N; ++x) {
+                const Piece& pa = a.at(x, y);
+                const Piece& pb = b.at(x, y);
+                if (pa.kind != pb.kind || pa.color != pb.color ||
+                    pa.color2 != pb.color2) {
+                    same = false;
+                }
+            }
+        }
+        check(same, "same seed reproduces the start board");
+    }
+
+    // Saving and loading must restore the exact generator state, not just the
+    // seed, so a resumed game continues the original sequence.
+    {
+        LevelData l = base();
+        l.startBalls = 9;
+        l.startNewBallsPerMove = 3;
+        Game saved;
+        saved.setSeed(777);
+        saved.start(l);
+        std::stringstream state;
+        check(saved.saveState(state), "save writes a game state");
+
+        Game restored;
+        restored.setSeed(1);
+        std::istringstream in(state.str());
+        check(restored.loadState(in), "load restores a game state");
+
+        saved.start(l);
+        restored.start(l);
+        bool same = true;
+        for (int y = 0; y < Game::N; ++y) {
+            for (int x = 0; x < Game::N; ++x) {
+                const Piece& pa = saved.at(x, y);
+                const Piece& pb = restored.at(x, y);
+                if (pa.kind != pb.kind || pa.color != pb.color ||
+                    pa.color2 != pb.color2) {
+                    same = false;
+                }
+            }
+        }
+        check(same, "save/load preserves the RNG sequence");
+    }
+
     // 5 in a row: 3 points.
     {
         Game g; g.start(base()); g.debugClearBoard();

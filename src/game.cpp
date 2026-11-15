@@ -4,6 +4,7 @@
 #include <istream>
 #include <ostream>
 #include <queue>
+#include <random>
 #include <set>
 #include <utility>
 
@@ -38,13 +39,13 @@ bool readBoard(std::istream& in, Piece (&board)[Game::N][Game::N]) {
 Game::Game() {
     std::random_device rd;
     seed_ = rd();
-    rng_.seed(seed_);
+    rng_.srand(seed_);
     for (auto& row : board_) for (auto& p : row) p = Piece{};
 }
 
 void Game::setSeed(uint32_t seed) {
     seed_ = seed;
-    rng_.seed(seed_);
+    rng_.srand(seed_);
 }
 
 void Game::debugClearBoard() {
@@ -53,7 +54,8 @@ void Game::debugClearBoard() {
 
 void Game::start(const LevelData& level) {
     level_ = level;
-    rng_.seed(seed_);
+    // StartNewGame does not reseed: the original seeds once at process start
+    // and every new game continues the same sequence.
 
     for (auto& row : board_) for (auto& p : row) p = Piece{};
 
@@ -168,8 +170,7 @@ Piece Game::spawnPiece() {
         return p;
     }
 
-    std::uniform_int_distribution<int> dist(1, total);
-    int roll = dist(rng_);
+    int roll = int(rng_.next() % uint32_t(total)) + 1;
     for (const auto& e : table) {
         roll -= e.weight;
         if (roll <= 0) return e.p;
@@ -198,7 +199,7 @@ void Game::placeOnRandomEmpty(const Piece& p) {
         for (int x = 0; x < N; ++x)
             if (board_[y][x].empty()) free.push_back({x, y});
     if (free.empty()) return;
-    const Cell c = free[rng_() % free.size()];
+    const Cell c = free[rng_.next() % free.size()];
     board_[c.y][c.x] = p;
     spawnAnims_.push_back({c.x, c.y, 0});
 }
@@ -226,7 +227,7 @@ void Game::spawnFromQueue() {
             for (int x = 0; x < N; ++x)
                 if (board_[y][x].empty()) free.push_back({x, y});
         if (free.empty()) break;
-        const Cell c = free[rng_() % free.size()];
+        const Cell c = free[rng_.next() % free.size()];
         Piece p = preview_.back();
         preview_.pop_back();
         board_[c.y][c.x] = p;
@@ -470,8 +471,7 @@ int Game::randomBallColor() {
     // TFivepLevel::RandomBallColor: random() % (regularColors - 1).
     const int n = std::max(1, level_.regularColors);
     if (n <= 1) return 0;
-    std::uniform_int_distribution<int> d(0, n - 2);
-    return d(rng_);
+    return int(rng_.next() % uint32_t(n - 1));
 }
 
 void Game::paintBucketSetState(const Cell& b) {
@@ -812,7 +812,7 @@ std::vector<Game::Event> Game::takeEvents() {
 }
 
 bool Game::saveState(std::ostream& out) const {
-    out << "ALGAME 1\n";
+    out << "ALGAME 2\n";
     out << score_ << ' ' << combo_ << ' ' << moves_ << ' ' << timeLeft_ << ' '
         << undoLeft_ << ' ' << (gameOver_ ? 1 : 0) << ' '
         << currentNewBalls_ << ' ' << nextNewBalls_ << ' '
@@ -832,10 +832,10 @@ bool Game::saveState(std::ostream& out) const {
             << u.stepsBallInc << ' ' << u.nextStepsBallInc << '\n';
         out << "preview " << u.preview.size() << '\n';
         for (const Piece& p : u.preview) writePiece(out, p);
-        out << "rng " << u.rng << '\n';
+        out << "rng " << u.rng.state << '\n';
         out << "clock " << u.timeAccum << ' ' << (u.gameOver ? 1 : 0) << '\n';
     }
-    out << "rng " << rng_ << '\n';
+    out << "rng " << rng_.state << '\n';
     out << "clock " << timeAccum_ << ' ' << (gameOver_ ? 1 : 0) << '\n';
     return bool(out);
 }
@@ -843,7 +843,7 @@ bool Game::saveState(std::ostream& out) const {
 bool Game::loadState(std::istream& in) {
     std::string magic;
     int version = 0;
-    if (!(in >> magic >> version) || magic != "ALGAME" || version != 1) return false;
+    if (!(in >> magic >> version) || magic != "ALGAME" || version != 2) return false;
 
     int gameOver = 0;
     if (!(in >> score_ >> combo_ >> moves_ >> timeLeft_ >> undoLeft_ >> gameOver
@@ -893,7 +893,7 @@ bool Game::loadState(std::istream& in) {
             if (!readPiece(in, p)) return false;
             u.preview.push_back(p);
         }
-        if (!(in >> label) || label != "rng" || !(in >> u.rng)) return false;
+        if (!(in >> label) || label != "rng" || !(in >> u.rng.state)) return false;
         int undoGameOver = 0;
         if (!(in >> label >> u.timeAccum >> undoGameOver) || label != "clock") return false;
         u.gameOver = undoGameOver != 0;
@@ -903,7 +903,7 @@ bool Game::loadState(std::istream& in) {
     // The top-level RNG and clock are the final records.  The stream restores
     // the exact generator state, so a resumed game continues the same
     // sequence rather than merely reseeding from the saved seed.
-    if (!(in >> label) || label != "rng" || !(in >> rng_)) return false;
+    if (!(in >> label) || label != "rng" || !(in >> rng_.state)) return false;
     int topGameOver = 0;
     if (!(in >> label >> timeAccum_ >> topGameOver) || label != "clock") return false;
     gameOver_ = topGameOver != 0;

@@ -81,12 +81,19 @@ would still be a nice confirmation, but the code path is unambiguous.
 
 ### RNG sequence
 
-The original uses `FUN_0042f8d0`, a Borland/Delphi-style generator. The port
-uses `std::mt19937`, so the distribution is exact but the sequence is not.
-Reproducing a recorded game requires identifying the generator and its seed.
+The original uses the compiler runtime's 32-bit LCG (`FUN_0042f8d0` ->
+`FUN_0060d7e4`):
 
-**Next step:** decompile `FUN_0042f8d0`, identify the constants, and replace
-`rng_` with a compatible generator behind a flag.
+```text
+state = state * 0x015A4E35 + 1      (mod 2^32)
+rand() = (state >> 16) & 0x7FFF
+```
+
+`srand` (`FUN_0060d7b8`) stores the seed and advances once. The port now uses
+the same generator and seed semantics (`OriginalRng` in `src/game.h`), and the
+save file stores the 32-bit state so a resumed game continues the sequence.
+The initial seed still comes from the clock, matching the original; a fixed
+`setSeed` reproduces a whole game.
 
 ## Medium priority
 

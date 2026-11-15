@@ -51,12 +51,27 @@ total:   2253
 
 `TBallFactory__CreateNewBall` (`0x004be7c0`) draws a uniform integer in
 `[1, total]` and walks the table, subtracting each weight until the remainder
-is ≤ 0. The port uses the same walk with `std::mt19937`.
+is ≤ 0. The port uses the same walk.
 
-The original RNG is `FUN_0042f8d0`. It is a Borland/Delphi-style generator,
-not `std::mt19937`, so the exact sequence is not reproduced. The distribution
-is reproduced exactly; the sequence is not. This is acceptable for gameplay
-but means a recorded original game cannot be replayed move-for-move.
+The original RNG is `FUN_0042f8d0`, a thunk to `FUN_0060d7e4`, the compiler
+runtime's 32-bit LCG:
+
+```text
+state = state * 0x015A4E35 + 1      (mod 2^32)
+rand() = (state >> 16) & 0x7FFF
+```
+
+`srand` (`FUN_0060d7b8`) stores the seed and advances once, so the first
+`rand()` after `srand(s)` uses `s * 0x015A4E35 + 1`. The port implements the
+same generator (`OriginalRng` in `src/game.h`), including the extra advance.
+The seed is still chosen from the clock at process start, so two runs do not
+share a sequence; a fixed `setSeed` reproduces a whole game.
+
+Bounded draws are plain modulo, as in the original:
+
+- ball type: `rand() % total + 1`
+- empty cell: `rand() % emptyCount`
+- bucket colour: `rand() % (regularColors - 1)`
 
 ## Initial board
 

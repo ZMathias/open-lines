@@ -2,11 +2,30 @@
 #include "level.h"
 
 #include <array>
+#include <cstdint>
 #include <deque>
 #include <iosfwd>
-#include <random>
 #include <string>
 #include <vector>
+
+// The original links the 32-bit linear congruential generator from its
+// compiler's C runtime.  rand() advances the state and returns bits 16..30;
+// srand() stores the seed and immediately advances once, so the first rand()
+// after srand(s) uses s * 0x015A4E35 + 1.  Reproducing both the generator and
+// the advance makes a ported game follow the original's sequence exactly.
+struct OriginalRng {
+    uint32_t state = 1;
+
+    void srand(uint32_t seed) {
+        state = seed;
+        next();
+    }
+
+    uint32_t next() {
+        state = state * 0x015A4E35u + 1u;
+        return (state >> 16) & 0x7FFFu;
+    }
+};
 
 enum class PieceKind {
     Empty,
@@ -145,7 +164,7 @@ private:
         int stepsBallInc = 0;
         int nextStepsBallInc = 0;
         std::vector<Piece> preview;
-        std::mt19937 rng;
+        OriginalRng rng;
         float timeAccum = 0;
         bool gameOver = false;
     };
@@ -207,7 +226,7 @@ private:
     MoveAnim moveAnim_;
     bool pendingMove_ = false;
 
-    std::mt19937 rng_;
+    OriginalRng rng_;
     uint32_t seed_ = 1;
     float timeAccum_ = 0;
 };
