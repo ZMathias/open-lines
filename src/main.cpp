@@ -94,11 +94,11 @@ std::vector<MenuEntry> makeMainMenuModel(bool inGame) {
             {"-", 0},
             {"Quit\tCtrl+Q", 1006},
         }},
-        {"Game Difficulty", 0, {
+        {"Game Mode", 0, {
             {"Kids", 1100},
             {"Easy", 1101},
             {"Regular", 1102},
-            {"Classic", 1103},
+            {"Regular Lite Edition", 1103},
             {"Difficult", 1104},
             {"Pro", 1105},
             {"-", 0},
@@ -111,8 +111,8 @@ std::vector<MenuEntry> makeMainMenuModel(bool inGame) {
                 {"Medium", 1301},
                 {"Big", 1302},
             }},
-            {"Skins", 0, {
-                {"Blue Star", 1310},
+            {"Style", 0, {
+                {"Standard", 1310},
             }},
         }},
         {"Sound Volume", 0, {
@@ -2282,24 +2282,36 @@ void App::drawStatistics() {
     SDL_FRect overlay{0, 0, W, H};
     SDL_RenderFillRect(renderer_, &overlay);
     drawPanel(W * 0.06f, H * 0.06f, W * 0.88f, H * 0.86f);
-    drawTextShadow("GAME STATISTICS", W * 0.5f, H * 0.08f,
+    drawTextShadow("GAME STATISTICS", W * 0.5f, H * 0.07f,
                    std::max(16, int(H * 0.055f)), SDL_Color{235, 245, 255, 255}, 1);
-    const int size = std::max(10, int(H * 0.030f));
-    const float x = W * 0.14f;
-    float y = H * 0.20f;
-    const float step = H * 0.075f;
-    drawText("Mode: " + (levels_.empty() ? std::string("—") : levels_[selectedLevel_].name),
-             x, y, size, SDL_Color{215, 225, 240, 255});
-    drawText("Score: " + std::to_string(game_.score()), x, y + step, size,
-             SDL_Color{255, 225, 120, 255});
-    drawText("Moves: " + std::to_string(game_.moves()), x, y + step * 2, size,
-             SDL_Color{215, 225, 240, 255});
-    drawText("Combo: x" + std::to_string(std::max(1, game_.combo())), x, y + step * 3, size,
-             SDL_Color{215, 225, 240, 255});
-    drawText("Undo left: " + std::to_string(game_.undoLeft()), x, y + step * 4, size,
-             SDL_Color{215, 225, 240, 255});
-    drawText("Best score: " + std::to_string(bestScore(game_.level().handle)),
-             x, y + step * 5, size, SDL_Color{215, 225, 240, 255});
+    const int size = std::max(10, int(H * 0.026f));
+    const float lx = W * 0.12f;
+    const float vx = W * 0.58f;
+    float y = H * 0.18f;
+    const float step = H * 0.055f;
+    auto row = [&](const char* label, const std::string& value) {
+        drawText(label, lx, y, size, SDL_Color{215, 225, 240, 255});
+        drawText(value, vx, y, size, SDL_Color{255, 225, 120, 255});
+        y += step;
+    };
+    char buf[64];
+    row("Highest-Scoring Move:", std::to_string(game_.highestMoveScore()));
+    row("Longest Row Length:", std::to_string(game_.longestRow()));
+    std::snprintf(buf, sizeof buf, "x%d", std::max(1, game_.bestCombo()));
+    row("Biggest Combo Scored:", buf);
+    const int rows = std::max(0, game_.totalRows());
+    const int balls = std::max(0, game_.totalBalls());
+    std::snprintf(buf, sizeof buf, "%.1f", rows > 0 ? double(balls) / rows : 0.0);
+    row("Average Row Length:", buf);
+    std::snprintf(buf, sizeof buf, "%.1f", rows > 0 ? double(game_.score()) / rows : 0.0);
+    row("Average Points per Row:", buf);
+    std::snprintf(buf, sizeof buf, "%.1f",
+                  game_.moves() > 0 ? double(game_.score()) / game_.moves() : 0.0);
+    row("Average Points Per Move:", buf);
+    row("Total Moves Made:", std::to_string(game_.moves()));
+    row("Total Rows Built:", std::to_string(rows));
+    row("Total Balls Dissolved:", std::to_string(balls));
+    row("Total Points Scored:", std::to_string(game_.score()));
 }
 
 void App::handleMenuMotion(float mx, float my) {
@@ -3226,6 +3238,11 @@ int App::rulesTest() {
         for (int x = 0; x < 5; ++x) g.debugSet(x, 0, reg(2));
         g.debugResolve();
         check(g.score() == 3, "5-row = 3");
+        check(g.totalRows() == 1, "statistics count the row");
+        check(g.totalBalls() == 5, "statistics count dissolved balls");
+        check(g.longestRow() == 5, "statistics track the longest row");
+        check(g.bestCombo() == 1, "statistics track the combo");
+        check(g.highestMoveScore() == 3, "statistics track the best move");
     }
     // 6 in a row: 5 points.
     {
@@ -3451,6 +3468,13 @@ int App::rulesTest() {
         g.updateAnimations(g.moveAnim().duration + 0.01f);
         check(g.at(1, 0).empty(), "row clears on arrival");
         check(g.score() == 3, "score applied on arrival");
+        check(g.totalRows() == 1 && g.totalBalls() == 5 && g.longestRow() == 5 &&
+              g.highestMoveScore() == 3 && g.bestCombo() == 1,
+              "statistics track the clear");
+        check(g.undo(), "undo after a clear accepted");
+        check(g.totalRows() == 0 && g.totalBalls() == 0 && g.longestRow() == 0 &&
+              g.highestMoveScore() == 0 && g.bestCombo() == 0,
+              "undo restores statistics");
         std::printf("deferred-clear: row survives animation, clears on arrival\n");
     }
     // Undo: a move snapshots the board without consuming a count; a successful

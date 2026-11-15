@@ -29,8 +29,10 @@ for layout/caption work.
 
 ## Main menu captions
 
-`TMAINFORM.MainMenu1` gives the exact 1.81 menu tree.  The port matches the
-top-level captions and the difficulty names:
+`TMAINFORM.MainMenu1` gives the menu tree, and each item's `Tag` is the
+`languages.rc` string id used at runtime.  The design-time DFM captions are
+overridden by those strings, so the runtime captions are the authoritative
+ones:
 
 ```text
 Game
@@ -41,15 +43,15 @@ Game
   Autosave Game
   Show Hints During Game
   Quit
-Game Difficulty
-  Kids, Easy, Regular, Classic, Difficult, Pro, Custom, TimeBased
-  Adjust Custom Level
+Game Mode
+  Kids, Easy, Regular, Regular Lite Edition, Difficult, Pro, Custom, Time Based
+  Adjust Custom Game Mode
 Graphics Settings
   Graphics Size: Small, Medium, Big
-  Skins: Standard, Get More Graphics
+  Style: Standard, Download additional Graphics
 Sound Volume
-  Music Volume: Off, 10% ... 90%, Full
-  Music Volume: Off, 10% ... 90%, Full
+  Music: Off, 10% ... 90%, Full
+  Special FX: Off, 10% ... 90%, Full
 Help
   How to play
   Strategy Hints
@@ -58,10 +60,29 @@ Help
   ...
 ```
 
-The shipped 1.81 build labels the second volume submenu `Music Volume` as
-well; the port keeps `Music` and `Special FX` because that is what the two
-handlers actually control.  The port's `Classic` entry maps to the shipped
-Regular Light Edition level, as documented in `docs/re/01-file-formats.md`.
+The port matches these runtime captions.  `Regular Lite Edition` maps to the
+shipped Regular Light Edition level, as documented in
+`docs/re/01-file-formats.md`.
+
+## Language strings
+
+`languages.rc` starts with `mode=enc`.  Each quoted value is custom-base64
+(the same `+-0-9A-Za-z` alphabet as the `.fpl` files) followed by Blowfish-ECB
+blocks.  The key is the 48-character string at `0x006a2765`:
+
+```text
+faFf3Za3toHJany26yvaH1U90oI9aQ8yzWyn1qnnMyp7
+```
+
+Unlike `.fpl`, the values have no `enc10` prefix.  Decode, decrypt each 8-byte
+block, and strip the final PKCS#5-style padding byte.  The numeric field before
+each value is the string id used by the DFM `Tag` properties.  The first block
+is English; the file also contains German and Italian tables.
+
+Useful ids: 5 `Game Settings`, 6 `Game Mode`, 27 `Regular Lite Edition`,
+30 `Style`, 33 `Strategy Hints`, 37 `Detailed Game Rules`, 572
+`Graphics Settings`, 573 `Standard`, 574 `Download additional Graphics`,
+900 `Sound Volume`, 901 `Music`, 902 `Special FX`.
 
 ## Game Over
 
@@ -98,8 +119,12 @@ Total Balls Dissolved:
 Total Points Scored:
 ```
 
-The port shows the current game's score, moves, combo, undo count, and best
-score.  The full all-time statistics/chart form remains a reconstruction.
+The port now reproduces this general tab from in-memory counters:
+highest-scoring move, longest row, biggest combo, average row length,
+average points per row, average points per move, total moves, total rows,
+total balls dissolved, and total points.  The counters are snapshotted with
+undo and saved in the `ALGAME 3` session.  The row-length/combo charts and the
+all-time table remain reconstructions.
 
 ## Highscores
 

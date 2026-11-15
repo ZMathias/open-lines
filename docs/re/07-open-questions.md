@@ -145,9 +145,13 @@ appear to do either.
 ### Highscores and statistics
 
 The original stores local highscores and detailed statistics in a binary
-format. The port has a simple text highscore table. The exact format and the
-statistics definitions (best move, dissolved structures, combos) are not
-reproduced.
+format. The port's statistics screen now reproduces the general tab's fields
+(highest-scoring move, longest row, biggest combo, averages, totals) from
+in-memory counters, including undo and resume. The highscore table remains a
+simple per-mode top-ten text file; the original list-view columns (name,
+country, date, stage, points) and the internet submission path are not
+reproduced. See [11 — DFM resources](11-dfm-resources.md) for the exact form
+layout.
 
 ### Autosave
 
@@ -157,12 +161,14 @@ half-finished moves rejected, settings and highscores stored alongside it).
 
 ## Low priority
 
-### `languages.rc`
+### `languages.rc` (resolved)
 
-The localized string table is encoded (`mode=enc`, base64-like blobs). The
-port uses the English strings from the Flash/web build, which match the shared
-messages. Decoding `languages.rc` would give the exact Windows strings for all
-three languages.
+The localized string table is `mode=enc`: custom-base64 + Blowfish-ECB with the
+48-character key at `0x006a2765`.  It has been decoded; the exact runtime menu
+captions and the id mapping are in
+[11 — DFM resources](11-dfm-resources.md).  The port uses those English
+strings, including `Game Mode`, `Regular Lite Edition`, `Style`, `Standard`,
+and the `Music` / `Special FX` volume submenus.
 
 ### DFM resources
 

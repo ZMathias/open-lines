@@ -120,6 +120,13 @@ public:
     bool timeBased() const { return level_.timeBased; }
     const std::vector<Piece>& preview() const { return preview_; }
 
+    // General statistics shown by the original statistics dialog.
+    int totalRows() const { return totalRows_; }
+    int totalBalls() const { return totalBalls_; }
+    int longestRow() const { return longestRow_; }
+    int bestCombo() const { return bestCombo_; }
+    int highestMoveScore() const { return highestMoveScore_; }
+
     const std::vector<Explosion>& explosions() const { return explosions_; }
     const std::vector<Dissolve>& dissolves() const { return dissolves_; }
     const std::vector<ScorePopup>& scorePopups() const { return scorePopups_; }
@@ -163,6 +170,11 @@ private:
         int nextNewBalls = 0;
         int stepsBallInc = 0;
         int nextStepsBallInc = 0;
+        int totalRows = 0;
+        int totalBalls = 0;
+        int longestRow = 0;
+        int bestCombo = 0;
+        int highestMoveScore = 0;
         std::vector<Piece> preview;
         OriginalRng rng;
         float timeAccum = 0;
@@ -205,6 +217,11 @@ private:
     int moves_ = 0;
     int timeLeft_ = 0;
     int undoLeft_ = 0;
+    int totalRows_ = 0;
+    int totalBalls_ = 0;
+    int longestRow_ = 0;
+    int bestCombo_ = 0;
+    int highestMoveScore_ = 0;
     bool gameOver_ = false;
 
     int currentNewBalls_ = 2;

@@ -62,6 +62,11 @@ void Game::start(const LevelData& level) {
     combo_ = 0;
     moves_ = 0;
     undoLeft_ = level_.startUndo;
+    totalRows_ = 0;
+    totalBalls_ = 0;
+    longestRow_ = 0;
+    bestCombo_ = 0;
+    highestMoveScore_ = 0;
     gameOver_ = false;
     timeLeft_ = level_.startTimeLeft;
     timeAccum_ = 0;
@@ -529,11 +534,13 @@ void Game::propellerDissolve(const Cell& f) {
 bool Game::searchAndDissolveRows() {
     int totalBalls = 0;
     int sumBase = 0;
+    int rowsThisMove = 0;
     bool any = false;
 
     std::vector<DissolvedStructure> structures = collectDissolvedStructures();
     while (!structures.empty()) {
         any = true;
+        rowsThisMove += int(structures.size());
         std::vector<Cell> bucketCells;
         std::vector<Cell> propellerCells;
         std::vector<int> dynamiteColors;
@@ -543,6 +550,7 @@ bool Game::searchAndDissolveRows() {
         for (const DissolvedStructure& s : structures) {
             combo_ += 1;
             totalBalls += int(s.cells.size());
+            longestRow_ = std::max(longestRow_, int(s.cells.size()));
             sumBase += baseScore(int(s.cells.size()), s.diagonal) * s.maxMultiplier;
 
             bool hasDynamite = false;
@@ -622,6 +630,10 @@ bool Game::searchAndDissolveRows() {
     if (any) {
         const int gained = combo_ * sumBase;
         score_ += gained;
+        totalRows_ += rowsThisMove;
+        totalBalls_ += totalBalls;
+        bestCombo_ = std::max(bestCombo_, combo_);
+        highestMoveScore_ = std::max(highestMoveScore_, gained);
         scorePopups_.push_back({lastMoveToX_ >= 0 ? lastMoveToX_ : 4,
                                 lastMoveToY_ >= 0 ? lastMoveToY_ : 4,
                                 gained, 0});
@@ -654,6 +666,11 @@ bool Game::move(int fx, int fy, int tx, int ty) {
     s.nextNewBalls = nextNewBalls_;
     s.stepsBallInc = stepsBallInc_;
     s.nextStepsBallInc = nextStepsBallInc_;
+    s.totalRows = totalRows_;
+    s.totalBalls = totalBalls_;
+    s.longestRow = longestRow_;
+    s.bestCombo = bestCombo_;
+    s.highestMoveScore = highestMoveScore_;
     s.preview = preview_;
     s.rng = rng_;
     s.timeAccum = timeAccum_;
@@ -726,6 +743,11 @@ bool Game::undo() {
     nextNewBalls_ = s.nextNewBalls;
     stepsBallInc_ = s.stepsBallInc;
     nextStepsBallInc_ = s.nextStepsBallInc;
+    totalRows_ = s.totalRows;
+    totalBalls_ = s.totalBalls;
+    longestRow_ = s.longestRow;
+    bestCombo_ = s.bestCombo;
+    highestMoveScore_ = s.highestMoveScore;
     preview_ = std::move(s.preview);
     rng_ = s.rng;
     timeAccum_ = s.timeAccum;
@@ -807,11 +829,13 @@ std::vector<Game::Event> Game::takeEvents() {
 }
 
 bool Game::saveState(std::ostream& out) const {
-    out << "ALGAME 2\n";
+    out << "ALGAME 3\n";
     out << score_ << ' ' << combo_ << ' ' << moves_ << ' ' << timeLeft_ << ' '
         << undoLeft_ << ' ' << (gameOver_ ? 1 : 0) << ' '
         << currentNewBalls_ << ' ' << nextNewBalls_ << ' '
-        << stepsBallInc_ << ' ' << nextStepsBallInc_ << ' ' << seed_ << '\n';
+        << stepsBallInc_ << ' ' << nextStepsBallInc_ << ' ' << seed_ << ' '
+        << totalRows_ << ' ' << totalBalls_ << ' ' << longestRow_ << ' '
+        << bestCombo_ << ' ' << highestMoveScore_ << '\n';
 
     out << "board\n";
     writeBoard(out, board_);
@@ -824,7 +848,9 @@ bool Game::saveState(std::ostream& out) const {
         writeBoard(out, u.board);
         out << u.score << ' ' << u.combo << ' ' << u.moves << ' ' << u.timeLeft << ' '
             << u.undoLeft << ' ' << u.currentNewBalls << ' ' << u.nextNewBalls << ' '
-            << u.stepsBallInc << ' ' << u.nextStepsBallInc << '\n';
+            << u.stepsBallInc << ' ' << u.nextStepsBallInc << ' '
+            << u.totalRows << ' ' << u.totalBalls << ' ' << u.longestRow << ' '
+            << u.bestCombo << ' ' << u.highestMoveScore << '\n';
         out << "preview " << u.preview.size() << '\n';
         for (const Piece& p : u.preview) writePiece(out, p);
         out << "rng " << u.rng.state << '\n';
@@ -838,12 +864,14 @@ bool Game::saveState(std::ostream& out) const {
 bool Game::loadState(std::istream& in) {
     std::string magic;
     int version = 0;
-    if (!(in >> magic >> version) || magic != "ALGAME" || version != 2) return false;
+    if (!(in >> magic >> version) || magic != "ALGAME" || version != 3) return false;
 
     int gameOver = 0;
     if (!(in >> score_ >> combo_ >> moves_ >> timeLeft_ >> undoLeft_ >> gameOver
              >> currentNewBalls_ >> nextNewBalls_ >> stepsBallInc_
-             >> nextStepsBallInc_ >> seed_)) {
+             >> nextStepsBallInc_ >> seed_
+             >> totalRows_ >> totalBalls_ >> longestRow_
+             >> bestCombo_ >> highestMoveScore_)) {
         return false;
     }
     score_ = std::max(0, score_);
@@ -855,6 +883,11 @@ bool Game::loadState(std::istream& in) {
     nextNewBalls_ = std::clamp(nextNewBalls_, 0, kPreviewSize);
     stepsBallInc_ = std::max(0, stepsBallInc_);
     nextStepsBallInc_ = std::max(0, nextStepsBallInc_);
+    totalRows_ = std::max(0, totalRows_);
+    totalBalls_ = std::max(0, totalBalls_);
+    longestRow_ = std::max(0, longestRow_);
+    bestCombo_ = std::max(0, bestCombo_);
+    highestMoveScore_ = std::max(0, highestMoveScore_);
     gameOver_ = gameOver != 0;
 
     std::string label;
@@ -877,7 +910,8 @@ bool Game::loadState(std::istream& in) {
         if (!readBoard(in, u.board)) return false;
         if (!(in >> u.score >> u.combo >> u.moves >> u.timeLeft >> u.undoLeft
                  >> u.currentNewBalls >> u.nextNewBalls >> u.stepsBallInc
-                 >> u.nextStepsBallInc)) {
+                 >> u.nextStepsBallInc >> u.totalRows >> u.totalBalls
+                 >> u.longestRow >> u.bestCombo >> u.highestMoveScore)) {
             return false;
         }
         size_t previewCount = 0;

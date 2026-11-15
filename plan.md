@@ -117,7 +117,8 @@ present for layout fidelity; their deeper behaviour is still approximate.
 - [ ] Screenshots: menu, mode select, gameplay, settings, highscores, help,
       time mode.
 - [x] `--rules-test`: scoring, specials, fan one-ball/first-direction/no-room,
-      undo, dynamite row balls.
+      undo, dynamite row balls, RNG reproducibility, statistics counters and
+      undo restore.
 - [ ] `--rules-test`: RNG reproducibility (after the RNG replacement).
 - [ ] `--selftest`: passes with set1 and set3.
 - [ ] Commit and tag the pass, e.g. `m5-fidelity`.
