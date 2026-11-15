@@ -94,11 +94,11 @@ std::vector<MenuEntry> makeMainMenuModel(bool inGame) {
             {"-", 0},
             {"Quit\tCtrl+Q", 1006},
         }},
-        {"Game Mode", 0, {
+        {"Game Difficulty", 0, {
             {"Kids", 1100},
             {"Easy", 1101},
             {"Regular", 1102},
-            {"Regular Lite Edition", 1103},
+            {"Classic", 1103},
             {"Difficult", 1104},
             {"Pro", 1105},
             {"-", 0},
@@ -111,7 +111,7 @@ std::vector<MenuEntry> makeMainMenuModel(bool inGame) {
                 {"Medium", 1301},
                 {"Big", 1302},
             }},
-            {"Style", 0, {
+            {"Skins", 0, {
                 {"Blue Star", 1310},
             }},
         }},
@@ -129,6 +129,8 @@ std::vector<MenuEntry> makeMainMenuModel(bool inGame) {
         }},
         {"Help", 0, {
             {"How To Play", 1600},
+            {"Strategy Hints", 1601},
+            {"Detailed Game Rules", 1602},
             {"About Arcade Lines", 1603},
         }},
     };

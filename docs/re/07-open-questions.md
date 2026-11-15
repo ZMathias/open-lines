@@ -166,9 +166,13 @@ three languages.
 
 ### DFM resources
 
-The VCL forms (menu, mode selection, settings, highscores, custom mode) are
-DFM resources inside the executable. Extracting them would give exact control
-positions and captions. The port's layouts are reconstructions.
+The VCL forms (menu, game over, statistics, highscores, custom mode) are
+`RT_RCDATA` resources inside the executable.  They have been extracted and
+decoded; see [11 — DFM resources](11-dfm-resources.md) for the resource table,
+the exact main-menu captions, and the game-over/statistics/highscore control
+layouts.  The port matches the top-level menu captions and difficulty names;
+the game-over and statistics forms remain reconstructions until the live
+oracle pass captures their runtime bitmaps.
 
 ### Custom mode ranges
 
