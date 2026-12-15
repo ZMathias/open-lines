@@ -20,8 +20,14 @@ std::string defaultPrefDir();
 /// Locates the original game asset directory from CLI, env, or standard relative paths.
 std::string findDataDir(const std::string& cliData);
 
+/// Discovers all valid asset packs (e.g., original, hd_2x, hd_4x) under asset roots.
+std::vector<AssetPackInfo> discoverAssetPacks(const std::string& currentDataDir);
+
 /// Locates a usable TrueType UI font near dataDir, the executable, or system font paths.
 std::string findFont(const std::string& dataDir);
+
+/// Locates a usable Bold TrueType UI font near dataDir, the executable, or system font paths.
+std::string findBoldFont(const std::string& dataDir);
 
 /// Returns the current local date formatted as YYYY-MM-DD.
 std::string currentDate();

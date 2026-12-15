@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <filesystem>
 #include <limits>
 #include <random>
 #include <sstream>
@@ -40,16 +41,26 @@ bool App::init(const std::string& cliData, bool fullscreen, bool mute,
     ttfInitialized_ = true;
 
     dataDir_ = Persistence::findDataDir(cliData);
-    levels_ = loadLevels(dataDir_);
+    refreshAssetPacks();
 
     if (!ephemeral_) {
         prefPath_ = Persistence::defaultPrefDir();
         Persistence::loadSettings(prefPath_, settings_, selectedLevel_);
         Persistence::loadHighscores(prefPath_, highscores_);
         Persistence::loadStatistics(prefPath_, allTime_);
+        if (cliData.empty() && !settings_.assetPack.empty()) {
+            for (int i = 0; i < int(assetPacks_.size()); ++i) {
+                if (assetPacks_[size_t(i)].id == settings_.assetPack) {
+                    dataDir_ = assetPacks_[size_t(i)].path;
+                    selectedAssetPack_ = i;
+                    break;
+                }
+            }
+        }
     } else {
         prefPath_.clear();
     }
+    levels_ = loadLevels(dataDir_);
     if (!levels_.empty()) {
         selectedLevel_ = std::clamp(selectedLevel_, 0, int(levels_.size()) - 1);
     }
@@ -104,6 +115,9 @@ bool App::init(const std::string& cliData, bool fullscreen, bool mute,
         std::fprintf(stderr, "Could not load UI font. Expected assets/fonts/NotoSans-Regular.ttf\n");
         return false;
     }
+    const std::string boldFontPath = Persistence::findBoldFont(dataDir_);
+    ui_.setBoldFontPath(boldFontPath);
+    boardUi_.setBoldFontPath(boldFontPath);
     boardRenderer_.init(renderer_);
     boardRenderer_.rebuildSprites(assets_);
     hints_.syncFromSettings(settings_);
@@ -411,6 +425,61 @@ void App::setGraphicsSize(int set) {
     }
     applyWindowSize();
     syncAutoGraphicsSet(false);
+    saveCurrentSettings();
+}
+
+void App::refreshAssetPacks() {
+    namespace fs = std::filesystem;
+    assetPacks_ = Persistence::discoverAssetPacks(dataDir_);
+    selectedAssetPack_ = -1;
+    if (dataDir_.empty() || assetPacks_.empty()) return;
+
+    std::error_code ec;
+    const fs::path curCanon = fs::weakly_canonical(fs::path(dataDir_), ec);
+    const std::string curKey = (!ec ? curCanon : fs::path(dataDir_).lexically_normal()).string();
+    for (int i = 0; i < int(assetPacks_.size()); ++i) {
+        std::error_code pec;
+        const fs::path pCanon = fs::weakly_canonical(fs::path(assetPacks_[size_t(i)].path), pec);
+        const std::string pKey = (!pec ? pCanon : fs::path(assetPacks_[size_t(i)].path).lexically_normal()).string();
+        if (pKey == curKey) {
+            selectedAssetPack_ = i;
+            return;
+        }
+    }
+}
+
+void App::setAssetPack(int index) {
+    if (index < 0 || index >= int(assetPacks_.size())) return;
+    const AssetPackInfo chosen = assetPacks_[size_t(index)];
+    if (selectedAssetPack_ == index && !chosen.path.empty()) {
+        settings_.assetPack = chosen.id;
+        saveCurrentSettings();
+        return;
+    }
+
+    const int prefSet = effectivePreferredSet();
+    const int maxW = (prefSet == 0) ? maxDisplayW_ : 0;
+    const int maxH = (prefSet == 0 && maxDisplayH_ > 0)
+                         ? std::max(240, maxDisplayH_ - int(std::ceil(float(MENU_BAR_H) * displayScale_)))
+                         : 0;
+
+    audio_.shutdown();
+    dataDir_ = chosen.path;
+    settings_.assetPack = chosen.id;
+    refreshAssetPacks();
+
+    std::string err;
+    assets_.load(renderer_, dataDir_, &err, maxW, maxH, prefSet);
+    boardRenderer_.rebuildSprites(assets_);
+    ui_.setAssets(&assets_);
+    boardUi_.setAssets(&assets_);
+    if (!ephemeral_) {
+        audio_.init(assets_);
+    }
+    applySettings();
+    applyWindowSize();
+    syncAutoGraphicsSet(false);
+    updateFrameMetrics();
     saveCurrentSettings();
 }
 
@@ -851,6 +920,10 @@ void App::activateMenu(int id) {
     if (id == MenuSize1) { setGraphicsSize(1); return; }
     if (id == MenuSize2) { setGraphicsSize(2); return; }
     if (id == MenuSize3) { setGraphicsSize(3); return; }
+    if (id >= MenuAssetPackBase && id <= MenuAssetPackMax) {
+        setAssetPack(id - MenuAssetPackBase);
+        return;
+    }
     if (id == MenuFullscreen) { toggleFullscreen(); return; }
     if (id == MenuPathPreview) {
         settings_.pathPreview = !settings_.pathPreview;
@@ -1183,6 +1256,10 @@ MenuCheckState App::makeMenuCheckState() const {
                                            : levels_[size_t(selectedLevel_)].handle;
     s.activeSizeSet = assets_.layout().sizeSet;
     s.preferredSet = effectivePreferredSet();
+    for (const AssetPackInfo& pack : assetPacks_) {
+        s.assetPackLabels.push_back(pack.label);
+    }
+    s.selectedAssetPack = selectedAssetPack_;
     s.autosave = settings_.autosave;
     s.showHints = settings_.showHints;
     s.fullscreen = effectiveFullscreen();
@@ -1232,10 +1309,21 @@ void App::renderFrame() {
 
     const int gw = std::max(1, assets_.layout().backgroundW);
     const int gh = std::max(1, assets_.layout().backgroundH);
-    ensureGameFrame(gw, gh);
+    const float packScale = std::max(1.0f, std::max(assets_.layout().sheetScaleX,
+                                                    assets_.layout().sheetScaleY));
+    const float desiredScale = std::max(gameCanvasScale_,
+                                        assets_.layout().isHdPack() ? packScale : 1.0f);
+    const float renderScale = std::clamp(desiredScale, 1.0f, 4.0f);
+    const int targetW = std::max(gw, int(std::lround(float(gw) * renderScale)));
+    const int targetH = std::max(gh, int(std::lround(float(gh) * renderScale)));
+    ensureGameFrame(targetW, targetH);
+
+    const float sx = float(targetW) / float(gw);
+    const float sy = float(targetH) / float(gh);
+    boardUi_.setTextScale(sy);
 
     SDL_SetRenderTarget(renderer_, gameFrame_);
-    SDL_SetRenderScale(renderer_, 1.0f, 1.0f);
+    SDL_SetRenderScale(renderer_, sx, sy);
     SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
     SDL_RenderClear(renderer_);
 
@@ -1268,7 +1356,9 @@ void App::renderFrame() {
     SDL_RenderClear(renderer_);
 
     if (gameFrame_) {
-        const bool exact1x = std::abs(gameCanvasScale_ - 1.0f) < 0.002f;
+        const bool exact1x = (targetW == gw && targetH == gh) &&
+                             std::abs(gameCanvasScale_ - 1.0f) < 0.002f &&
+                             !assets_.layout().isHdPack();
         SDL_SetTextureScaleMode(gameFrame_, exact1x ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR);
         SDL_RenderTexture(renderer_, gameFrame_, nullptr, &gameCanvasRect_);
     }
@@ -2515,6 +2605,19 @@ int App::rulesTest() {
         std::vector<uint8_t> truncated = enc;
         truncated.pop_back();
         check(decryptFpl(truncated).empty(), "decryptFpl rejects truncated ciphertext");
+    }
+
+    // Asset pack discovery and default layout scale checks.
+    {
+        AlsLayout def;
+        check(!def.isHdPack(), "default AlsLayout is not HD");
+        def.sheetScaleX = 2.0f;
+        def.sheetScaleY = 2.0f;
+        check(def.isHdPack(), "2x AlsLayout reports isHdPack()");
+        const std::vector<AssetPackInfo> packs = Persistence::discoverAssetPacks(dataDir_);
+        if (!dataDir_.empty()) {
+            check(!packs.empty(), "discoverAssetPacks finds active dataDir pack");
+        }
     }
 
     if (failures == 0) std::printf("rules-test OK\n");

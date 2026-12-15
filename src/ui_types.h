@@ -143,6 +143,7 @@ struct UserSettings {
     bool colorblind = false;
     bool reducedMotion = false;
     bool pathPreview = true;
+    std::string assetPack;
     std::string lastPlayerName;
     bool personalLetterShown = false;
     uint32_t shownHintsMask = 0;
@@ -166,6 +167,12 @@ struct AllTimeStats {
     int highestMove = 0;
     std::array<long long, Game::N + 1> rowLengthHist{};
     std::array<long long, 33> comboHist{};
+};
+
+struct AssetPackInfo {
+    std::string id;
+    std::string label;
+    std::string path;
 };
 
 struct SpriteCache {
@@ -251,6 +258,8 @@ enum MenuId {
     MenuPathPreview = 1311,
     MenuColorblind = 1312,
     MenuReducedMotion = 1313,
+    MenuAssetPackBase = 1320, // 1320..1349 dynamic asset pack selector
+    MenuAssetPackMax = 1349,
 
     MenuSfxToggle = 1350,
     MenuMusicToggle = 1351,

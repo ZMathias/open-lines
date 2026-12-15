@@ -27,8 +27,22 @@ void UiDraw::shutdown() {
         if (kv.second) TTF_CloseFont(kv.second);
     }
     fonts_.clear();
+    for (auto& kv : boldFonts_) {
+        if (kv.second) TTF_CloseFont(kv.second);
+    }
+    boldFonts_.clear();
     renderer_ = nullptr;
     assets_ = nullptr;
+}
+
+void UiDraw::setBoldFontPath(const std::string& path) {
+    if (boldFontPath_ == path) return;
+    boldFontPath_ = path;
+    for (auto& kv : boldFonts_) {
+        if (kv.second) TTF_CloseFont(kv.second);
+    }
+    boldFonts_.clear();
+    clearTextCache();
 }
 
 void UiDraw::setTextScale(float scale) {
@@ -45,34 +59,43 @@ void UiDraw::clearTextCache() {
     textCache_.clear();
 }
 
-TTF_Font* UiDraw::fontFor(int size) {
+TTF_Font* UiDraw::fontFor(int size, bool bold) {
     const int px = std::max(1, int(std::lround(float(size) * textScale_)));
-    auto it = fonts_.find(px);
-    if (it != fonts_.end()) return it->second;
-    if (fontPath_.empty()) return nullptr;
-    TTF_Font* f = TTF_OpenFont(fontPath_.c_str(), float(px));
-    if (f) fonts_[px] = f;
+    std::map<int, TTF_Font*>& cache = bold ? boldFonts_ : fonts_;
+    auto it = cache.find(px);
+    if (it != cache.end()) return it->second;
+    const std::string& path = (bold && !boldFontPath_.empty()) ? boldFontPath_ : fontPath_;
+    if (path.empty()) return nullptr;
+    TTF_Font* f = TTF_OpenFont(path.c_str(), float(px));
+    if (f) {
+        if (bold && boldFontPath_.empty()) {
+            TTF_SetFontStyle(f, TTF_STYLE_BOLD);
+        }
+        cache[px] = f;
+    }
     return f;
 }
 
-SDL_Texture* UiDraw::textTexture(const std::string& text, int size, SDL_Color color) {
+SDL_Texture* UiDraw::textTexture(const std::string& text, int size, SDL_Color color, bool bold) {
     if (!renderer_ || text.empty()) return nullptr;
     const int px = std::max(1, int(std::lround(float(size) * textScale_)));
     const std::string key = text + "#" + std::to_string(px) + "#" +
                             std::to_string(color.r) + "," + std::to_string(color.g) + "," +
-                            std::to_string(color.b) + "," + std::to_string(color.a);
+                            std::to_string(color.b) + "#" + (bold ? "b" : "r");
     auto it = textCache_.find(key);
     if (it != textCache_.end()) return it->second;
 
-    TTF_Font* font = fontFor(size);
+    TTF_Font* font = fontFor(size, bold);
     if (!font) return nullptr;
 
-    SDL_Surface* surf = TTF_RenderText_Blended(font, text.c_str(), text.size(), color);
+    SDL_Color opaque{color.r, color.g, color.b, 255};
+    SDL_Surface* surf = TTF_RenderText_Blended(font, text.c_str(), text.size(), opaque);
     if (!surf) return nullptr;
     SDL_Texture* tex = SDL_CreateTextureFromSurface(renderer_, surf);
     SDL_DestroySurface(surf);
     if (tex) {
         SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+        SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_LINEAR);
         // Prevent unbounded growth across long-lived game sessions / name entry edits.
         if (textCache_.size() > 1024) clearTextCache();
         textCache_[key] = tex;
@@ -81,9 +104,9 @@ SDL_Texture* UiDraw::textTexture(const std::string& text, int size, SDL_Color co
 }
 
 void UiDraw::drawText(const std::string& text, float x, float y, int size,
-                      SDL_Color color, int align) {
-    if (!renderer_ || text.empty() || !fontFor(size)) return;
-    SDL_Texture* tex = textTexture(text, size, color);
+                      SDL_Color color, int align, bool bold) {
+    if (!renderer_ || text.empty() || color.a == 0 || !fontFor(size, bold)) return;
+    SDL_Texture* tex = textTexture(text, size, color, bold);
     if (!tex) return;
     const float inv = 1.0f / textScale_;
     float tw = 0.0f;
@@ -95,7 +118,9 @@ void UiDraw::drawText(const std::string& text, float x, float y, int size,
     if (align == 1) dx -= tw * 0.5f;
     else if (align == 2) dx -= tw;
     SDL_FRect dst{dx, y, tw, th};
+    SDL_SetTextureAlphaMod(tex, color.a);
     SDL_RenderTexture(renderer_, tex, nullptr, &dst);
+    SDL_SetTextureAlphaMod(tex, 255);
 }
 
 void UiDraw::drawTextShadow(const std::string& text, float x, float y, int size,
@@ -104,9 +129,44 @@ void UiDraw::drawTextShadow(const std::string& text, float x, float y, int size,
     drawText(text, x, y, size, color, align);
 }
 
-float UiDraw::textWidth(const std::string& text, int size) {
+void UiDraw::drawTextOutlined(const std::string& text, float x, float y, int size,
+                              SDL_Color fill, SDL_Color outline, int align,
+                              float outlinePx, float shadowAlpha, bool bold) {
+    if (!renderer_ || text.empty() || (fill.a == 0 && outline.a == 0)) return;
+    const float r = std::max(0.75f, outlinePx);
+    if (shadowAlpha > 0.01f && outline.a > 0) {
+        const Uint8 sa = Uint8(std::clamp(float(outline.a) * shadowAlpha, 0.0f, 255.0f));
+        if (sa > 0) {
+            drawText(text, x + r * 0.55f, y + r * 0.85f, size,
+                     SDL_Color{12, 34, 78, sa}, align, bold);
+        }
+    }
+    if (outline.a > 0) {
+        static constexpr float kDir12[12][2] = {
+            {1.0f, 0.0f},         {0.866f, 0.5f},     {0.5f, 0.866f},
+            {0.0f, 1.0f},         {-0.5f, 0.866f},    {-0.866f, 0.5f},
+            {-1.0f, 0.0f},        {-0.866f, -0.5f},   {-0.5f, -0.866f},
+            {0.0f, -1.0f},        {0.5f, -0.866f},    {0.866f, -0.5f},
+        };
+        if (r > 1.8f) {
+            const float rInner = r * 0.52f;
+            for (int i = 0; i < 12; i += 2) {
+                drawText(text, x + kDir12[i][0] * rInner, y + kDir12[i][1] * rInner,
+                         size, outline, align, bold);
+            }
+        }
+        for (const auto& d : kDir12) {
+            drawText(text, x + d[0] * r, y + d[1] * r, size, outline, align, bold);
+        }
+    }
+    if (fill.a > 0) {
+        drawText(text, x, y, size, fill, align, bold);
+    }
+}
+
+float UiDraw::textWidth(const std::string& text, int size, bool bold) {
     if (text.empty()) return 0.0f;
-    TTF_Font* font = fontFor(size);
+    TTF_Font* font = fontFor(size, bold);
     if (!font) return 0.0f;
     int w = 0;
     int h = 0;
@@ -114,8 +174,8 @@ float UiDraw::textWidth(const std::string& text, int size) {
     return float(w) / textScale_;
 }
 
-float UiDraw::lineHeight(int size) {
-    TTF_Font* font = fontFor(size);
+float UiDraw::lineHeight(int size, bool bold) {
+    TTF_Font* font = fontFor(size, bold);
     if (!font) return float(size) * 1.3f;
     return float(TTF_GetFontHeight(font)) / textScale_;
 }
@@ -200,6 +260,8 @@ void UiDraw::drawBitmapText(const std::string& text, float x, float y, float sca
     SDL_Texture* tex = assets_->fontAtlas();
     SDL_SetTextureColorMod(tex, color.r, color.g, color.b);
     SDL_SetTextureAlphaMod(tex, color.a);
+    const float fx = (assets_->layout().fontScaleX > 0.0f) ? (1.0f / assets_->layout().fontScaleX) : 1.0f;
+    const float fy = (assets_->layout().fontScaleY > 0.0f) ? (1.0f / assets_->layout().fontScaleY) : 1.0f;
     float cx = x;
     for (char c : text) {
         auto it = assets_->layout().fontChars.find(c);
@@ -208,7 +270,7 @@ void UiDraw::drawBitmapText(const std::string& text, float x, float y, float sca
             continue;
         }
         const SDL_FRect& src = it->second;
-        SDL_FRect dst{cx, y, src.w * scale, src.h * scale};
+        SDL_FRect dst{cx, y, src.w * fx * scale, src.h * fy * scale};
         SDL_RenderTexture(renderer_, tex, &src, &dst);
         cx += dst.w;
     }
@@ -220,10 +282,11 @@ float UiDraw::bitmapWidth(const std::string& text, float scale) {
     if (!assets_ || !assets_->fontAtlas() || assets_->layout().fontChars.empty()) {
         return textWidth(text, std::max(10, int(18 * scale)));
     }
+    const float fx = (assets_->layout().fontScaleX > 0.0f) ? (1.0f / assets_->layout().fontScaleX) : 1.0f;
     float w = 0.0f;
     for (char c : text) {
         auto it = assets_->layout().fontChars.find(c);
-        if (it != assets_->layout().fontChars.end()) w += it->second.w * scale;
+        if (it != assets_->layout().fontChars.end()) w += it->second.w * fx * scale;
         else if (c == ' ') w += 8.0f * scale;
     }
     return w;
@@ -233,10 +296,11 @@ float UiDraw::bitmapHeight(const std::string& text, float scale) {
     if (!assets_ || !assets_->fontAtlas() || assets_->layout().fontChars.empty()) {
         return 18.0f * scale;
     }
+    const float fy = (assets_->layout().fontScaleY > 0.0f) ? (1.0f / assets_->layout().fontScaleY) : 1.0f;
     float h = 0.0f;
     for (char c : text) {
         auto it = assets_->layout().fontChars.find(c);
-        if (it != assets_->layout().fontChars.end()) h = std::max(h, it->second.h * scale);
+        if (it != assets_->layout().fontChars.end()) h = std::max(h, it->second.h * fy * scale);
     }
     return h > 0.0f ? h : 18.0f * scale;
 }

@@ -37,6 +37,8 @@ struct MenuCheckState {
     int selectedModeHandle = 2;
     int activeSizeSet = 1;
     int preferredSet = 0; // 0 = auto, 1/2/3 = fixed
+    std::vector<std::string> assetPackLabels;
+    int selectedAssetPack = -1;
     bool autosave = true;
     bool showHints = true;
     bool fullscreen = false;

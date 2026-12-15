@@ -160,6 +160,7 @@ void clampSettings(UserSettings& s, int& selectedLevel) {
     if (!std::isfinite(s.sfxVolume)) s.sfxVolume = 0.70f;
     s.musicVolume = std::clamp(s.musicVolume, 0.0f, 1.0f);
     s.sfxVolume = std::clamp(s.sfxVolume, 0.0f, 1.0f);
+    s.assetPack = stripNewlines(std::move(s.assetPack));
     s.lastPlayerName = stripNewlines(std::move(s.lastPlayerName));
     s.custom.clamp();
 }
@@ -212,6 +213,96 @@ std::string findDataDir(const std::string& cliData) {
     return {};
 }
 
+std::string friendlyPackLabel(const std::string& id) {
+    if (id == "original") return "Original (1x)";
+    if (id == "hd_2x") return "HD Crisp (2x)";
+    if (id == "hd_4x") return "HD Crisp (4x)";
+    std::string out = id;
+    bool capNext = true;
+    for (char& c : out) {
+        if (c == '_' || c == '-') {
+            c = ' ';
+            capNext = true;
+        } else if (capNext) {
+            c = char(std::toupper(static_cast<unsigned char>(c)));
+            capNext = false;
+        }
+    }
+    return out.empty() ? std::string("Custom") : out;
+}
+
+int packSortRank(const std::string& id) {
+    if (id == "original") return 0;
+    if (id == "hd_2x") return 1;
+    if (id == "hd_4x") return 2;
+    return 10;
+}
+
+std::vector<AssetPackInfo> discoverAssetPacks(const std::string& currentDataDir) {
+    namespace fs = std::filesystem;
+    std::vector<fs::path> roots;
+    auto addRoot = [&](const fs::path& p) {
+        if (p.empty()) return;
+        std::error_code ec;
+        if (fs::is_directory(p, ec)) roots.push_back(p);
+    };
+
+    if (!currentDataDir.empty()) {
+        std::error_code ec;
+        const fs::path cur = fs::weakly_canonical(fs::path(currentDataDir), ec);
+        if (!ec && !cur.parent_path().empty()) {
+            addRoot(cur.parent_path());
+        } else {
+            addRoot(fs::path(currentDataDir).parent_path());
+        }
+    }
+
+    addRoot("./assets");
+    addRoot("../assets");
+    const std::string base = exeBase();
+    if (!base.empty()) {
+        addRoot(fs::path(base) / "assets");
+        addRoot(fs::path(base) / "../assets");
+    }
+
+    std::vector<AssetPackInfo> packs;
+    std::vector<std::string> seenCanon;
+    auto tryAddPackDir = [&](const fs::path& dir, const std::string& fallbackId = {}) {
+        const std::string dirStr = dir.lexically_normal().string();
+        if (!isValidDataDir(dirStr)) return;
+        std::error_code ec;
+        const fs::path canon = fs::weakly_canonical(dir, ec);
+        const std::string key = (!ec ? canon : dir.lexically_normal()).string();
+        if (std::find(seenCanon.begin(), seenCanon.end(), key) != seenCanon.end()) return;
+        seenCanon.push_back(key);
+
+        std::string id = dir.filename().string();
+        if (id.empty() || id == "." || id == "..") id = fallbackId;
+        if (id.empty()) id = "custom";
+        packs.push_back(AssetPackInfo{id, friendlyPackLabel(id), dirStr});
+    };
+
+    for (const fs::path& root : roots) {
+        std::error_code ec;
+        for (const auto& entry : fs::directory_iterator(root, ec)) {
+            if (!entry.is_directory(ec)) continue;
+            tryAddPackDir(entry.path());
+        }
+    }
+
+    if (!currentDataDir.empty()) {
+        tryAddPackDir(fs::path(currentDataDir), "original");
+    }
+
+    std::sort(packs.begin(), packs.end(), [](const AssetPackInfo& a, const AssetPackInfo& b) {
+        const int ra = packSortRank(a.id);
+        const int rb = packSortRank(b.id);
+        if (ra != rb) return ra < rb;
+        return a.id < b.id;
+    });
+    return packs;
+}
+
 std::string findFont(const std::string& dataDir) {
     const std::string base = exeBase();
     std::vector<std::string> candidates;
@@ -244,6 +335,47 @@ std::string findFont(const std::string& dataDir) {
         "/usr/share/fonts/noto/NotoSans-Regular.ttf",
         "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
         "/usr/share/fonts/google-noto/NotoSans-Regular.ttf",
+    };
+    for (const char* p : systemFonts) candidates.emplace_back(p);
+
+    for (const std::string& c : candidates) {
+        if (fileExists(c)) return c;
+    }
+    return {};
+}
+
+std::string findBoldFont(const std::string& dataDir) {
+    const std::string base = exeBase();
+    std::vector<std::string> candidates;
+
+    if (!dataDir.empty()) {
+        candidates.push_back(joinPath(dataDir, "../fonts/LiberationSans-Bold.ttf"));
+        candidates.push_back(joinPath(dataDir, "../fonts/NotoSans-Bold.ttf"));
+    }
+    candidates.push_back("assets/fonts/LiberationSans-Bold.ttf");
+    candidates.push_back("assets/fonts/NotoSans-Bold.ttf");
+
+    if (!base.empty()) {
+        candidates.push_back(joinPath(base, "assets/fonts/LiberationSans-Bold.ttf"));
+        candidates.push_back(joinPath(base, "assets/fonts/NotoSans-Bold.ttf"));
+        candidates.push_back(joinPath(base, "../assets/fonts/LiberationSans-Bold.ttf"));
+        candidates.push_back(joinPath(base, "../assets/fonts/NotoSans-Bold.ttf"));
+        candidates.push_back(joinPath(base, "../share/arcade-lines/fonts/LiberationSans-Bold.ttf"));
+        candidates.push_back(joinPath(base, "../share/arcade-lines/fonts/NotoSans-Bold.ttf"));
+    }
+
+    const char* systemFonts[] = {
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/liberation-sans/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/TTF/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/noto/NotoSans-Bold.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+        "/usr/share/fonts/google-noto/NotoSans-Bold.ttf",
     };
     for (const char* p : systemFonts) candidates.emplace_back(p);
 
@@ -294,6 +426,7 @@ bool loadSettings(const std::string& prefPath, UserSettings& out, int& selectedL
         else if (k == "reduced_motion") parseBool(v, out.reducedMotion);
         else if (k == "show_hints") parseBool(v, out.showHints);
         else if (k == "path_preview") parseBool(v, out.pathPreview);
+        else if (k == "asset_pack") out.assetPack = stripNewlines(v);
         else if (k == "last_player_name") out.lastPlayerName = stripNewlines(v);
         else if (k == "personal_letter_shown") parseBool(v, out.personalLetterShown);
         else if (k == "shown_hints_mask") parseUInt32(v, out.shownHintsMask);
@@ -335,6 +468,7 @@ bool saveSettings(const std::string& prefPath, const UserSettings& settings, int
     f << "reduced_motion=" << (clean.reducedMotion ? 1 : 0) << '\n';
     f << "show_hints=" << (clean.showHints ? 1 : 0) << '\n';
     f << "path_preview=" << (clean.pathPreview ? 1 : 0) << '\n';
+    f << "asset_pack=" << clean.assetPack << '\n';
     f << "last_player_name=" << clean.lastPlayerName << '\n';
     f << "personal_letter_shown=" << (clean.personalLetterShown ? 1 : 0) << '\n';
     f << "shown_hints_mask=" << clean.shownHintsMask << '\n';

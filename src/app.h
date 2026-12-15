@@ -52,6 +52,8 @@ private:
     void refreshDisplayMetrics();
     void applyWindowSize();
     void setGraphicsSize(int set);
+    void refreshAssetPacks();
+    void setAssetPack(int index);
 
     void startGame(int index);
     void performUndo();
@@ -164,6 +166,8 @@ private:
     uint32_t nextSeed_ = 1;
 
     std::string dataDir_;
+    std::vector<AssetPackInfo> assetPacks_;
+    int selectedAssetPack_ = -1;
     std::string fontPath_;
     std::string prefPath_;
 

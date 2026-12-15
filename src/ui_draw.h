@@ -19,6 +19,7 @@ public:
     void shutdown();
 
     void setAssets(const Assets* assets) { assets_ = assets; }
+    void setBoldFontPath(const std::string& path);
     void setTextScale(float scale);
     float textScale() const { return textScale_; }
     void clearTextCache();
@@ -26,15 +27,19 @@ public:
     SDL_Renderer* renderer() const { return renderer_; }
     const Assets* assets() const { return assets_; }
 
-    TTF_Font* fontFor(int size);
-    bool hasFont() const { return !fontPath_.empty() || !fonts_.empty(); }
+    TTF_Font* fontFor(int size, bool bold = false);
+    bool hasFont() const { return !fontPath_.empty() || !boldFontPath_.empty() || !fonts_.empty(); }
 
     void drawText(const std::string& text, float x, float y, int size,
-                  SDL_Color color, int align = 0);
+                  SDL_Color color, int align = 0, bool bold = false);
     void drawTextShadow(const std::string& text, float x, float y, int size,
                         SDL_Color color, int align = 0);
-    float textWidth(const std::string& text, int size);
-    float lineHeight(int size);
+    void drawTextOutlined(const std::string& text, float x, float y, int size,
+                          SDL_Color fill, SDL_Color outline, int align = 0,
+                          float outlinePx = 2.0f, float shadowAlpha = 0.35f,
+                          bool bold = true);
+    float textWidth(const std::string& text, int size, bool bold = false);
+    float lineHeight(int size, bool bold = false);
     // Word-wraps text cleanly across multiple lines and returns the bottom Y coordinate.
     float drawWrappedText(const std::string& text, float x, float y, float maxWidth,
                           int size, SDL_Color color, float lineSpacing = 1.35f);
@@ -60,12 +65,14 @@ public:
                          SDL_Color fill, SDL_Color border, SDL_Color textColor);
 
 private:
-    SDL_Texture* textTexture(const std::string& text, int size, SDL_Color color);
+    SDL_Texture* textTexture(const std::string& text, int size, SDL_Color color, bool bold = false);
 
     SDL_Renderer* renderer_ = nullptr;
     const Assets* assets_ = nullptr;
     std::string fontPath_;
+    std::string boldFontPath_;
     float textScale_ = 1.0f;
     std::map<int, TTF_Font*> fonts_;
+    std::map<int, TTF_Font*> boldFonts_;
     std::map<std::string, SDL_Texture*> textCache_;
 };

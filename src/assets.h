@@ -22,6 +22,8 @@ enum class SpriteSheet {
 
 struct Sprite {
     SDL_FRect src{0, 0, 0, 0};
+    float logicalW = 0.0f;
+    float logicalH = 0.0f;
     bool valid = false;
     SpriteSheet sheet = SpriteSheet::None;
 };
@@ -100,6 +102,12 @@ struct AlsLayout {
     float cloudStartScale = 0.40f;
     float cloudEndScale = 0.20f;
     std::string particleFile = "bluestar_set1_particle.tga";
+    float sheetScaleX = 1.0f;
+    float sheetScaleY = 1.0f;
+    float fontScaleX = 1.0f;
+    float fontScaleY = 1.0f;
+
+    bool isHdPack() const { return sheetScaleX > 1.15f || sheetScaleY > 1.15f; }
 
     std::map<std::string, Sprite> sprites;
     std::map<char, SDL_FRect> fontChars;

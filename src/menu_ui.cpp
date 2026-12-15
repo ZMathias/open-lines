@@ -192,6 +192,12 @@ CheckKind entryCheckKind(const MenuEntry& entry, const MenuCheckState& state) {
     if (id == MenuSize2) return pref == 2 ? CheckKind::RadioExact : CheckKind::None;
     if (id == MenuSize3) return pref == 3 ? CheckKind::RadioExact : CheckKind::None;
 
+    if (id >= MenuAssetPackBase && id <= MenuAssetPackMax) {
+        return ((id - MenuAssetPackBase) == state.selectedAssetPack)
+            ? CheckKind::RadioExact
+            : CheckKind::None;
+    }
+
     if (id >= MenuSfxPctBase && id <= MenuSfxPctBase + 100) {
         return evalVolumePreset(state.sfxOn, state.sfxVolume, id - MenuSfxPctBase);
     }
@@ -215,6 +221,17 @@ std::string entrySecondaryTag(const MenuEntry& entry, const MenuCheckState& stat
             if (state.preferredSet == 2) return "Set 2";
             if (state.preferredSet == 3) return "Set 3";
             return "Auto";
+        }
+        if (entry.label == "Asset Pack") {
+            if (state.selectedAssetPack >= 0 &&
+                state.selectedAssetPack < int(state.assetPackLabels.size())) {
+                const std::string& lbl = state.assetPackLabels[size_t(state.selectedAssetPack)];
+                if (lbl.find("(4x)") != std::string::npos) return "4x";
+                if (lbl.find("(2x)") != std::string::npos) return "2x";
+                if (lbl.find("(1x)") != std::string::npos) return "1x";
+                return lbl;
+            }
+            return "1x";
         }
         if (entry.label == "Sound Volume") {
             const int pct = int(std::lround(std::clamp(state.sfxVolume, 0.0f, 1.0f) * 100.0f));
@@ -263,6 +280,7 @@ std::vector<MenuEntry> makeMenuModel() {
                 {"Medium (Set 2)", MenuSize2},
                 {"Large (Set 3)", MenuSize3},
             }},
+            {"Asset Pack", 0, {}},
             {"-", 0},
             {"Fullscreen\tF11", MenuFullscreen},
             {"Path Preview", MenuPathPreview},
@@ -317,6 +335,19 @@ void syncEntryTree(std::vector<MenuEntry>& entries, const MenuCheckState& state)
             e.enabled = state.canUndo;
         } else if (e.id == MenuPersonalLetter) {
             e.enabled = state.personalLetterUnlocked;
+        } else if (e.label == "Asset Pack") {
+            e.children.clear();
+            const int maxCount = (MenuAssetPackMax - MenuAssetPackBase) + 1;
+            const int count = std::min(int(state.assetPackLabels.size()), maxCount);
+            if (count <= 0) {
+                e.children.emplace_back("Original (1x)", 0, std::vector<MenuEntry>{}, false);
+            } else {
+                for (int i = 0; i < count; ++i) {
+                    e.children.emplace_back(state.assetPackLabels[size_t(i)],
+                                            MenuAssetPackBase + i);
+                }
+            }
+            continue;
         }
         if (!e.children.empty()) {
             syncEntryTree(e.children, state);

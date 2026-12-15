@@ -806,11 +806,17 @@ bool Assets::loadSetVisuals(SDL_Renderer* renderer, const std::string& dir,
     for (const DibItem& d : doc.dibs) {
         Sprite s;
         s.src = d.src;
+        s.logicalW = d.src.w;
+        s.logicalH = d.src.h;
         s.valid = true;
         s.sheet = d.sheet;
         layout_.sprites[d.name] = s;
     }
     layout_.fontChars = doc.fontChars;
+    layout_.sheetScaleX = 1.0f;
+    layout_.sheetScaleY = 1.0f;
+    layout_.fontScaleX = 1.0f;
+    layout_.fontScaleY = 1.0f;
 
     // Alpha masks indexed by their normalized .als name.
     std::map<std::string, SDL_FRect> alphaRects;
@@ -828,16 +834,33 @@ bool Assets::loadSetVisuals(SDL_Renderer* renderer, const std::string& dir,
         return false;
     }
 
+    const int baseBallW = (sizeSet == 1) ? 216 : (sizeSet == 2 ? 342 : 480);
+    const int baseBallH = (sizeSet == 1) ? 252 : (sizeSet == 2 ? 399 : 560);
+    const int baseAlphaW = (sizeSet == 1) ? 324 : (sizeSet == 2 ? 513 : 720);
+    const int baseAlphaH = (sizeSet == 1) ? 72 : (sizeSet == 2 ? 114 : 160);
+    const float ballScaleX = float(ball.w) / float(baseBallW);
+    const float ballScaleY = float(ball.h) / float(baseBallH);
+    const float alphaScaleX = haveAlpha ? (float(alpha.w) / float(baseAlphaW)) : 1.0f;
+    const float alphaScaleY = haveAlpha ? (float(alpha.h) / float(baseAlphaH)) : 1.0f;
+
+    for (auto& kv : layout_.sprites) {
+        if (kv.second.sheet != SpriteSheet::Balls) continue;
+        kv.second.src.x = std::round(kv.second.src.x * ballScaleX);
+        kv.second.src.y = std::round(kv.second.src.y * ballScaleY);
+        kv.second.src.w = std::round(kv.second.src.w * ballScaleX);
+        kv.second.src.h = std::round(kv.second.src.h * ballScaleY);
+    }
+
     Image ballOut;
     ballOut.w = ball.w;
     ballOut.h = ball.h;
     ballOut.px.assign(size_t(ballOut.w) * ballOut.h * 4, 0);
     for (const DibItem& d : doc.dibs) {
         if (d.sheet != SpriteSheet::Balls) continue;
-        const int sx = int(std::lround(d.src.x));
-        const int sy = int(std::lround(d.src.y));
-        const int sw = int(std::lround(d.src.w));
-        const int sh = int(std::lround(d.src.h));
+        const int sx = int(std::lround(d.src.x * ballScaleX));
+        const int sy = int(std::lround(d.src.y * ballScaleY));
+        const int sw = int(std::lround(d.src.w * ballScaleX));
+        const int sh = int(std::lround(d.src.h * ballScaleY));
         if (sx < 0 || sy < 0 || sw <= 0 || sh <= 0) continue;
         if (sx + sw > ball.w || sy + sh > ball.h) continue;
 
@@ -848,13 +871,17 @@ bool Assets::loadSetVisuals(SDL_Renderer* renderer, const std::string& dir,
             if (it != alphaRects.end()) { ar = it->second; hasAlpha = true; }
         }
 
+        const float axBase = ar.x * alphaScaleX;
+        const float ayBase = ar.y * alphaScaleY;
+        const float awScaled = ar.w * alphaScaleX;
+        const float ahScaled = ar.h * alphaScaleY;
         for (int y = 0; y < sh; ++y) {
             for (int x = 0; x < sw; ++x) {
                 const uint8_t* src = ball.px.data() + (size_t(sy + y) * ball.w + (sx + x)) * 4;
                 uint8_t a = 255;
                 if (hasAlpha && haveAlpha) {
-                    const int ax = int(ar.x) + int(float(x) * ar.w / float(sw));
-                    const int ay = int(ar.y) + int(float(y) * ar.h / float(sh));
+                    const int ax = int(axBase + (float(x) + 0.5f) * awScaled / float(sw));
+                    const int ay = int(ayBase + (float(y) + 0.5f) * ahScaled / float(sh));
                     if (ax >= 0 && ay >= 0 && ax < alpha.w && ay < alpha.h) {
                         const uint8_t* ap = alpha.px.data() + (size_t(ay) * alpha.w + ax) * 4;
                         a = ap[0];
@@ -870,7 +897,9 @@ bool Assets::loadSetVisuals(SDL_Renderer* renderer, const std::string& dir,
             }
         }
     }
-    balls_.tex = makeTexture(renderer, ballOut.px.data(), ballOut.w, ballOut.h);
+    const SDL_ScaleMode ballFilter =
+        (ballScaleX > 1.15f || ballScaleY > 1.15f) ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST;
+    balls_.tex = makeTexture(renderer, ballOut.px.data(), ballOut.w, ballOut.h, ballFilter);
     balls_.w = ballOut.w;
     balls_.h = ballOut.h;
 
@@ -880,14 +909,29 @@ bool Assets::loadSetVisuals(SDL_Renderer* renderer, const std::string& dir,
         destroySetVisuals();
         return false;
     }
-    sheet_.tex = makeTexture(renderer, sheet.px.data(), sheet.w, sheet.h);
+    const float sheetScaleX = float(sheet.w) / 1273.0f;
+    const float sheetScaleY = float(sheet.h) / 890.0f;
+    layout_.sheetScaleX = sheetScaleX;
+    layout_.sheetScaleY = sheetScaleY;
+    for (auto& kv : layout_.sprites) {
+        if (kv.second.sheet != SpriteSheet::Background) continue;
+        kv.second.src.x = std::round(kv.second.src.x * sheetScaleX);
+        kv.second.src.y = std::round(kv.second.src.y * sheetScaleY);
+        kv.second.src.w = std::round(kv.second.src.w * sheetScaleX);
+        kv.second.src.h = std::round(kv.second.src.h * sheetScaleY);
+    }
+    const SDL_ScaleMode sheetFilter =
+        layout_.isHdPack() ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST;
+    sheet_.tex = makeTexture(renderer, sheet.px.data(), sheet.w, sheet.h, sheetFilter);
     sheet_.w = sheet.w;
     sheet_.h = sheet.h;
 
-    // Background scaled once to the selected size.
+    // Background scaled once to the selected size (keeping asset pack resolution).
+    const int targetBgW = std::max(1, int(std::lround(float(layout_.backgroundW) * sheetScaleX)));
+    const int targetBgH = std::max(1, int(std::lround(float(layout_.backgroundH) * sheetScaleY)));
     Image bg = sheet;
-    if (bg.w != layout_.backgroundW || bg.h != layout_.backgroundH) {
-        bg = resizeBilinear(sheet, layout_.backgroundW, layout_.backgroundH);
+    if (bg.w != targetBgW || bg.h != targetBgH) {
+        bg = resizeBilinear(sheet, targetBgW, targetBgH);
     }
     background_.tex = makeTexture(renderer, bg.px.data(), bg.w, bg.h, SDL_SCALEMODE_LINEAR);
     background_.w = bg.w;
@@ -896,7 +940,18 @@ bool Assets::loadSetVisuals(SDL_Renderer* renderer, const std::string& dir,
     // Title atlas.
     Image title;
     if (loadImage(resDir + titleFile, title)) {
-        title_.tex = makeTexture(renderer, title.px.data(), title.w, title.h);
+        const float titleScaleX = float(title.w) / 542.0f;
+        const float titleScaleY = float(title.h) / 342.0f;
+        for (auto& kv : layout_.sprites) {
+            if (kv.second.sheet != SpriteSheet::Title) continue;
+            kv.second.src.x = std::round(kv.second.src.x * titleScaleX);
+            kv.second.src.y = std::round(kv.second.src.y * titleScaleY);
+            kv.second.src.w = std::round(kv.second.src.w * titleScaleX);
+            kv.second.src.h = std::round(kv.second.src.h * titleScaleY);
+        }
+        const SDL_ScaleMode titleFilter =
+            (titleScaleX > 1.15f || titleScaleY > 1.15f) ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST;
+        title_.tex = makeTexture(renderer, title.px.data(), title.w, title.h, titleFilter);
         title_.w = title.w;
         title_.h = title.h;
     }
@@ -915,7 +970,19 @@ bool Assets::loadSetVisuals(SDL_Renderer* renderer, const std::string& dir,
     // Font atlas + alpha.
     Image font, fontAlpha;
     if (loadImage(resDir + fontFile, font)) {
+        const float fontScaleX = float(font.w) / 421.0f;
+        const float fontScaleY = float(font.h) / 107.0f;
+        layout_.fontScaleX = fontScaleX;
+        layout_.fontScaleY = fontScaleY;
+        for (auto& kv : layout_.fontChars) {
+            kv.second.x = std::round(kv.second.x * fontScaleX);
+            kv.second.y = std::round(kv.second.y * fontScaleY);
+            kv.second.w = std::round(kv.second.w * fontScaleX);
+            kv.second.h = std::round(kv.second.h * fontScaleY);
+        }
         const bool haveFontAlpha = loadImage(resDir + fontAlphaFile, fontAlpha);
+        const float faScaleX = haveFontAlpha ? (float(fontAlpha.w) / float(font.w)) : 1.0f;
+        const float faScaleY = haveFontAlpha ? (float(fontAlpha.h) / float(font.h)) : 1.0f;
         Image fontOut;
         fontOut.w = font.w;
         fontOut.h = font.h;
@@ -924,8 +991,10 @@ bool Assets::loadSetVisuals(SDL_Renderer* renderer, const std::string& dir,
             for (int x = 0; x < font.w; ++x) {
                 const uint8_t* src = font.px.data() + (size_t(y) * font.w + x) * 4;
                 uint8_t a = 255;
-                if (haveFontAlpha && x < fontAlpha.w && y < fontAlpha.h) {
-                    const uint8_t* ap = fontAlpha.px.data() + (size_t(y) * fontAlpha.w + x) * 4;
+                if (haveFontAlpha) {
+                    const int fax = std::clamp(int((float(x) + 0.5f) * faScaleX), 0, fontAlpha.w - 1);
+                    const int fay = std::clamp(int((float(y) + 0.5f) * faScaleY), 0, fontAlpha.h - 1);
+                    const uint8_t* ap = fontAlpha.px.data() + (size_t(fay) * fontAlpha.w + fax) * 4;
                     a = ap[0];
                 }
                 uint8_t* dst = fontOut.px.data() + (size_t(y) * fontOut.w + x) * 4;
@@ -935,7 +1004,9 @@ bool Assets::loadSetVisuals(SDL_Renderer* renderer, const std::string& dir,
                 dst[3] = a;
             }
         }
-        font_.tex = makeTexture(renderer, fontOut.px.data(), fontOut.w, fontOut.h);
+        const SDL_ScaleMode fontFilter =
+            (fontScaleX > 1.15f || fontScaleY > 1.15f) ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST;
+        font_.tex = makeTexture(renderer, fontOut.px.data(), fontOut.w, fontOut.h, fontFilter);
         font_.w = fontOut.w;
         font_.h = fontOut.h;
     }

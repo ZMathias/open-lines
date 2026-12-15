@@ -13,9 +13,6 @@ out/
 *.dylib
 arcade-lines
 
-# Local original assets (copyrighted; never commit)
-assets/original/
-
 # Screenshots / temporary output
 *.bmp
 screenshots/
