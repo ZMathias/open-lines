@@ -30,10 +30,10 @@ public:
     /// Returns true if automatic hint offers are enabled.
     bool enabled() const { return enabled_; }
 
-    /// Returns the persistent bitmask of hints marked "Don't show again".
+    /// Returns the persistent bitmask of hints that have already been viewed.
     uint32_t shownMask() const { return shownMask_; }
 
-    /// Replaces the persistent suppression bitmask and prunes suppressed queued offers.
+    /// Replaces the persistent viewed-hints bitmask and prunes viewed queued offers.
     void setShownMask(uint32_t mask);
 
     /// Resets per-session hint tracking (click counter, session seen mask, pending/open state).

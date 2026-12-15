@@ -228,7 +228,9 @@ bool HintManager::openOfferedHint() {
     if (!pendingHint_.has_value()) return false;
     const HintId id = *pendingHint_;
     pendingHint_.reset();
-    sessionSeenMask_ |= hintBit(id);
+    const uint32_t bit = hintBit(id);
+    sessionSeenMask_ |= bit;
+    shownMask_ |= bit;
     openHint_ = id;
     dontShowAgain_ = false;
     cloudPopT_ = 0.0f;
@@ -242,11 +244,11 @@ void HintManager::openExplicit(HintId id) {
     dontShowAgain_ = false;
 }
 
-void HintManager::closeOpenHint(bool applyDontShowAgain) {
+void HintManager::closeOpenHint(bool /*applyDontShowAgain*/) {
     if (openHint_.has_value()) {
-        if (applyDontShowAgain) {
-            shownMask_ |= hintBit(*openHint_);
-        }
+        const uint32_t bit = hintBit(*openHint_);
+        sessionSeenMask_ |= bit;
+        shownMask_ |= bit;
         openHint_.reset();
     }
     dontShowAgain_ = false;

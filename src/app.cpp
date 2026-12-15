@@ -1600,6 +1600,7 @@ int App::run() {
                             settings_.reducedMotion);
                         if (pointInRect(cx, cy, cloudRect)) {
                             if (hints_.openOfferedHint()) {
+                                saveCurrentSettings();
                                 dialogs_.setHintDontShowAgain(false);
                                 setScreen(Screen::Hint);
                             }
@@ -2453,6 +2454,35 @@ int App::rulesTest() {
         for (int i = 0; i < 15; ++i) hm.recordClickMove();
         check(hm.pendingHint().has_value() && *hm.pendingHint() == HintId::DragMove,
               "15 consecutive click moves trigger DragMove hint");
+
+        // Viewing a hint once permanently suppresses it across sessions and disk reloads.
+        hm.resetForNewSession();
+        hm.setShownMask(0);
+        check(hm.offer(HintId::Joker), "unviewed Joker hint offers in bubble");
+        check(hm.openOfferedHint(), "opening offered Joker hint succeeds");
+        hm.closeOpenHint(false);
+        check(!hm.offer(HintId::Joker) && !hm.hasPendingOffer(),
+              "viewed hint does not reappear in same session");
+        hm.resetForNewSession();
+        check(!hm.offer(HintId::Joker) && !hm.hasPendingOffer(),
+              "viewed hint does not reappear after new game session reset");
+        check(hm.offer(HintId::Magnet), "other unviewed hints still offer normally");
+
+        const std::string hintTmpDir = "/tmp/al_hints_test_prefs";
+        UserSettings hintOut;
+        hm.writeToSettings(hintOut);
+        int hintLvl = 2;
+        check(Persistence::saveSettings(hintTmpDir, hintOut, hintLvl),
+              "saveSettings persists viewed hint mask to disk");
+        UserSettings hintIn;
+        check(Persistence::loadSettings(hintTmpDir, hintIn, hintLvl),
+              "loadSettings reads persisted viewed hint mask");
+        HintManager hmReloaded;
+        hmReloaded.syncFromSettings(hintIn);
+        check(!hmReloaded.offer(HintId::Joker) && hmReloaded.offer(HintId::Combo),
+              "persisted viewed hint stays suppressed across restart while unviewed hints offer");
+        std::error_code hec;
+        std::filesystem::remove_all(hintTmpDir, hec);
     }
 
     // Transformed .als scaling & UI scaling sanity checks.
