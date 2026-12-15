@@ -78,7 +78,7 @@ struct DissolvedStructure {
 struct Explosion { int x = 0; int y = 0; float t = 0; };
 struct SpawnAnim { int x = 0; int y = 0; float t = 0; };
 struct Dissolve { int x = 0; int y = 0; Piece piece; float t = 0; };
-struct ScorePopup { int x = 0; int y = 0; int points = 0; float t = 0; };
+struct ScorePopup { int x = 0; int y = 0; int points = 0; float t = 0; int basePoints = 0; int combo = 1; };
 struct PropellerPush {
     int fromX = 0, fromY = 0, toX = 0, toY = 0;
     Piece piece;
@@ -88,7 +88,17 @@ struct PropellerPush {
 
 class Game {
 public:
-    enum class Event { Move, Spawn, Clear, Explosion, Combo, Propeller, Hourglass, PaintBucket, Invalid, GameOver };
+    enum class Event { Move, Spawn, Clear, Explosion, Combo, Propeller, Hourglass, PaintBucket, Invalid, GameOver, TimeoutWarning };
+    enum class TurnPhase {
+        Idle,
+        PostMoveDissolve,
+        PostMovePropellers,
+        PostMovePropellerAnim,
+        Spawning,
+        PostSpawnDissolve,
+        PostSpawnPropellers,
+        PostSpawnPropellerAnim,
+    };
 
     static constexpr int N = 9;
 
@@ -126,6 +136,11 @@ public:
     int longestRow() const { return longestRow_; }
     int bestCombo() const { return bestCombo_; }
     int highestMoveScore() const { return highestMoveScore_; }
+    // Histograms behind the two TChart pages of the statistics form.
+    //  rowLengthHistogram()[n] - dissolved rows of length n (0..N)
+    //  comboHistogram()[n]     - moves whose final combo multiplier was n
+    const std::array<int, N + 1>& rowLengthHistogram() const { return rowLengthHist_; }
+    const std::array<int, 33>& comboHistogram() const { return comboHist_; }
 
     const std::vector<Explosion>& explosions() const { return explosions_; }
     const std::vector<Dissolve>& dissolves() const { return dissolves_; }
@@ -142,8 +157,11 @@ public:
         std::vector<Cell> path;
     };
     const MoveAnim& moveAnim() const { return moveAnim_; }
+    bool isBusy() const { return pendingMove_ || turnPhase_ != TurnPhase::Idle || !propellerPushes_.empty(); }
+    TurnPhase turnPhase() const { return turnPhase_; }
 
     std::vector<Event> takeEvents();
+    std::vector<PieceKind> drainQueuedSpecials();
 
     // Persist a resumable game.  The format is deliberately textual so a
     // half-written autosave can be detected and rejected on load.
@@ -156,7 +174,7 @@ public:
     void debugClearBoard();
     void debugSet(int x, int y, const Piece& p) { board_[y][x] = p; }
     void debugSetLevel(const LevelData& level) { level_ = level; }
-    bool debugResolve() { return searchAndDissolveRows(); }
+    bool debugResolve() { moveScoreAccum_ = 0; return searchAndDissolveRows(); }
 
 private:
     struct UndoState {
@@ -175,12 +193,17 @@ private:
         int longestRow = 0;
         int bestCombo = 0;
         int highestMoveScore = 0;
+        std::array<int, N + 1> rowLengthHist{};
+        std::array<int, 33> comboHist{};
         std::vector<Piece> preview;
         OriginalRng rng;
         float timeAccum = 0;
         bool gameOver = false;
+        bool comboClearedThisMove = false;
     };
 
+    static int maxInstancesOnBoard(PieceKind kind);
+    int countOnBoard(const Piece& p) const;
     Piece spawnPiece();
     void fillPreview(int count);
     bool bfsReach(int fx, int fy, int tx, int ty) const;
@@ -190,6 +213,7 @@ private:
     void advanceSchedule();
     void spawnFromQueue();
     void spawnAndRefill();
+    void spawnWave();
     int emptyCellCount() const;
     int refillCount(int base, int empty) const;
     // Original: TAbstractBoard::SearchAndDissolveRow (0x0051731c) and
@@ -199,8 +223,12 @@ private:
     // Called when the move animation reaches its destination. Keeping match
     // resolution here makes clears happen on arrival instead of mid-flight.
     void finishMove();
+    void stepTurn();
+    void collectPendingPropellers();
+    bool stepNextPropeller(bool postSpawn);
+    void endMoveStatistics();
     void paintBucketSetState(const Cell& cell);
-    void propellerDissolve(const Cell& cell);
+    bool propellerProcessAction(const Cell& f);
     int getMostFrequentColor(const std::vector<Cell>& cells) const;
     int randomBallColor();
     void addExplosion(int x, int y);
@@ -222,6 +250,8 @@ private:
     int longestRow_ = 0;
     int bestCombo_ = 0;
     int highestMoveScore_ = 0;
+    std::array<int, N + 1> rowLengthHist_{};
+    std::array<int, 33> comboHist_{};
     bool gameOver_ = false;
 
     int currentNewBalls_ = 2;
@@ -243,6 +273,15 @@ private:
     std::vector<Event> events_;
     MoveAnim moveAnim_;
     bool pendingMove_ = false;
+    TurnPhase turnPhase_ = TurnPhase::Idle;
+    int propellerCursor_ = 0;
+    std::vector<Cell> pendingPropellers_;
+    bool propellersActedInPass_ = false;
+    bool didClearThisMove_ = false;
+    bool comboClearedThisMove_ = false;
+    int moveScoreAccum_ = 0;
+    int spawnRefillGuards_ = 0;
+    std::vector<PieceKind> queuedSpecials_;
 
     OriginalRng rng_;
     uint32_t seed_ = 1;

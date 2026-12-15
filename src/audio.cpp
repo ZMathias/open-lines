@@ -20,6 +20,7 @@ Audio::~Audio() {
 }
 
 bool Audio::init(const Assets& assets) {
+    shutdown();
     assets_ = &assets;
     musicHeard_ = false;
     debugMixLogged_ = false;
@@ -92,10 +93,11 @@ void Audio::shutdown() {
     requestRead_.store(0, std::memory_order_relaxed);
     requestWrite_.store(0, std::memory_order_relaxed);
     music_.reset();
+    assets_ = nullptr;
 }
 
 void Audio::play(const std::string& name, float volume) {
-    if (!assets_) return;
+    if (!stream_ || !assets_) return;
     const SoundData* s = assets_->sound(name);
     if (!s || s->pcm.empty()) return;
 

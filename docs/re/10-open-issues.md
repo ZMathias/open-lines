@@ -161,11 +161,15 @@ The user's live observation is the strongest evidence:
    `TAbstractBoard__DissolveAndCollectBall`, and the move code.
 2. Capture the original with audio (not headless) and note which action plays
    which sample.  Under Wine the audio device may need PulseAudio/PipeWire.
-3. Map each sample to the event:
-   - spawn/inject → `plop`;
-   - dissolve/clear → `plop_away` (confirm whether once per ball, once per
-     structure, or once per move);
-   - move/selection → probably silent.
+3. Verified binary audio dispatch:
+   - `TFivepGame__InjectBalls` (`0x004aa360`) → `plop.ogg`;
+   - `TFivepGame__ResolveDissolveAndScore` (`0x004a2a7c`) → `explode.ogg` OR
+     `plop_away.ogg` (mutually exclusive per clear pass), plus `combo.ogg` if
+     `combo > 1`;
+   - `TPropellerJoker__ProcessAction` (`0x00419f90`) → `fan.ogg`;
+   - `TFivepGame__OnTimerTick` (`0x004a1238`) → `timeout.ogg` once per second
+     while `timeLeft < 11`;
+   - move/selection → silent (`error.ogg` only on invalid moves).
 4. Check whether the original plays a sound for the start-ball plop, for fan
    blows, and for bucket/dynamite/hourglass dissolves.
 
@@ -504,7 +508,8 @@ The port now uses the original names for the mapped features:
 | `DissolveAndCollectBall` | `Game::collectDissolvedStructures` |
 | `GetMostFrequentColor` | `Game::getMostFrequentColor` |
 | `TPaintBucketJoker::SetState` | `Game::paintBucketSetState` |
-| `TPropellerJoker::Dissolve` | `Game::propellerDissolve` |
+| `TPropellerJoker::ProcessAction` (`0x00419f90`, `+0x50`) | `Game::propellerDissolve` (port currently fires on dissolve rather than per turn) |
+| `TFivepGame::ProcessPropellers` (`0x004a3b24`) | — (per-turn dispatch in `StepTurnState` states 6 & 7) |
 | `TFivepLevel::RandomBallColor` | `Game::randomBallColor` |
 | `TPropellerJoker` | `PieceKind::Propeller` |
 | `TPaintBucketJoker` | `PieceKind::PaintBucket` |
@@ -532,3 +537,33 @@ The port now uses the original names for the mapped features:
   [08 — Live oracle](08-live-oracle.md).  The next capture should stage a
   propeller/dynamite from the preview queue on a normal `minimumrowsize=5`
   board.
+
+### 7.8 Verified binary reconciliation (persisted Ghidra database)
+
+All 112 function symbols and 14 vtables in [symbols.json](symbols.json) are now
+persisted into `/home/archvm/workspace/arcadelines.gpr` +
+`/home/archvm/workspace/arcadelines.rep`, correcting several earlier RE
+inferences:
+
+* **Propeller (`TPropellerJoker`, `0x00697df4`).** `+0x48` (`Dissolve`) is
+  `TBall__DissolveNoop` (`0x0041bef0`); `+0x50` is
+  `TPropellerJoker__ProcessAction` (`0x00419f90`), called **every turn** via
+  `TFivepGame__ProcessPropellers` (`0x004a3b24`) inside
+  `TFivepGame__StepTurnState` (`0x0049d948`) states `6` and `7`, yielding per
+  slide animation and re-checking lines via `0x004a2a7c`.
+* **Board cap (`TBallFactory__CreateNewBall`, `0x004be7c0`).** Uses a
+  `do ... while (maxOnBoard <= currentCountOnBoard || !trialAllowed)` loop with
+  `TAbstractBoard__CountMatchingInstances` (`0x00519680`) and vtable `+0x54`
+  (`10000` default at `0x0041b440`, **`2`** for fans at `0x004df624`).
+* **Combo histogram (`TFivepStatistics__EndMove`, `0x004c0340`).** Records
+  `comboHist[combo]` only when a non-clearing move ends a `combo > 1` streak
+  (`comboClearedThisMove == 0 && 1 < combo`); `TFivepStatistics__PopulateStatisticsForm`
+  (`0x004eafc8`) formats combo chart X labels as `"<n> x"` (`0x0069f4d5`).
+* **Score popup, audio, and settings gate (`TFivepGame__ResolveDissolveAndScore`, `0x004a2a7c`).**
+  Popup displays `(deltaScore / combo)` plus `"x<combo>"` when `combo > 1`;
+  `explode.ogg` and `plop_away.ogg` are mutually exclusive per clear pass
+  (plus `combo.ogg` if `combo > 1`); `score >= 600` (`TFivepGame__GetIntSetting(0x10)`)
+  triggers `TPersonalLetter`.
+* **Timer tick (`TFivepGame__OnTimerTick`, `0x004a1238`).** Plays
+  `timeout.ogg` each second while `timeLeft < 11`, and at `rand() % 3 == 0`
+  when idle triggers a `particle` glint on a random colored ball (`0x005182f8`).

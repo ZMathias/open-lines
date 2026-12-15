@@ -1,6 +1,8 @@
 #pragma once
 #include <SDL3/SDL.h>
 
+#include <array>
+#include <cstdint>
 #include <map>
 #include <string>
 #include <vector>
@@ -61,6 +63,7 @@ struct AlsLayout {
     int timeCaption2000Y = 170;
     int timeBewellX = 8;
     int timeBewellY = 200;
+    float timeBewellScale = 1.0f;
 
     int previewCaptionX = 499;
     int previewCaptionY = 14;
@@ -84,6 +87,20 @@ struct AlsLayout {
     int musicButtonX = 70;
     int musicButtonY = 340;
 
+    int ballSfx1OffsetX = -3;
+    int ballSfx1OffsetY = -3;
+    int hintOfferX = 419;
+    int hintOfferY = 24;
+    bool selectionGlowBelow = true;
+    bool selectionPingPong = true;
+    int glowSteps = 15;
+    float glowStartScale = 0.80f;
+    float glowEndScale = 1.00f;
+    int particleSteps = 5;
+    float cloudStartScale = 0.40f;
+    float cloudEndScale = 0.20f;
+    std::string particleFile = "bluestar_set1_particle.tga";
+
     std::map<std::string, Sprite> sprites;
     std::map<char, SDL_FRect> fontChars;
 };
@@ -91,7 +108,11 @@ struct AlsLayout {
 class Assets {
 public:
     Assets() = default;
+    Assets(const Assets&) = delete;
+    Assets& operator=(const Assets&) = delete;
     ~Assets();
+
+    void shutdown();
 
     // maxWidth/maxHeight are the usable display bounds in native skin pixels.
     // When non-zero the loader prefers the largest graphics set that fits and
@@ -99,6 +120,9 @@ public:
     bool load(SDL_Renderer* renderer, const std::string& dataDir,
               std::string* error = nullptr, int maxWidth = 0, int maxHeight = 0,
               int preferredSet = 0);
+
+    // Reload only set-specific visual textures (preserving sounds, music, and shared UI art).
+    bool reloadGraphicsSet(SDL_Renderer* renderer, int preferredSet);
 
     bool hasOriginalArt() const { return originalArt_; }
     const AlsLayout& layout() const { return layout_; }
@@ -115,6 +139,12 @@ public:
     const Texture& ballTexture() const { return balls_; }
     const Texture& fontTexture() const { return font_; }
     const Texture& splashTexture() const { return splash_; }
+    const Texture& glowTexture() const { return glow_; }
+    const Texture& particleTexture() const { return particle_; }
+    const Texture& cloudTexture() const { return cloud_; }
+    const Texture* hintImage(const std::string& key) const;
+    const Texture& tutorialPage(int index) const;
+    const Texture& personalArt(int index) const;
 
     Sprite sprite(const std::string& name) const;
     SDL_Texture* textureFor(const Sprite& s) const;
@@ -125,9 +155,13 @@ public:
     const std::string& dataDir() const { return dataDir_; }
 
 private:
+    bool loadSetVisuals(SDL_Renderer* renderer, const std::string& dataDir,
+                        int maxWidth, int maxHeight, int preferredSet);
     bool loadOriginal(SDL_Renderer* renderer, const std::string& dataDir,
                       int maxWidth, int maxHeight, int preferredSet);
     void makePlaceholder(SDL_Renderer* renderer);
+    void destroySetVisuals();
+    void destroySharedVisuals();
     void destroy();
 
     SDL_Renderer* renderer_ = nullptr;
@@ -143,6 +177,12 @@ private:
     Texture splash_;
     // Runtime 320x119 "Game Over!" banner recovered from TGAMEOVERFORM.
     Texture gameOver_;
+    Texture glow_;
+    Texture particle_;
+    Texture cloud_;
+    std::map<std::string, Texture> hintImages_;
+    std::array<Texture, 5> tutorialPages_{};
+    std::array<Texture, 3> personalArt_{};
     std::map<std::string, SoundData> sounds_;
     std::vector<uint8_t> musicData_;
 };

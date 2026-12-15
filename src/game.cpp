@@ -1,6 +1,8 @@
 #include "game.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <istream>
 #include <ostream>
 #include <random>
@@ -18,6 +20,28 @@ bool readPiece(std::istream& in, Piece& p) {
     int kind = 0;
     if (!(in >> kind >> p.color >> p.color2 >> p.mult)) return false;
     p.kind = static_cast<PieceKind>(std::clamp(kind, 0, int(PieceKind::Magnet)));
+    switch (p.kind) {
+        case PieceKind::Regular:
+            p.color = std::clamp(p.color, 0, 8);
+            p.color2 = -1;
+            p.mult = 1;
+            break;
+        case PieceKind::TwoColor:
+            p.color = std::clamp(p.color, 0, 8);
+            p.color2 = std::clamp(p.color2, 0, 8);
+            p.mult = 1;
+            break;
+        case PieceKind::Multiplier:
+            if (p.mult != 3 && p.mult != 6 && p.mult != 9) p.mult = 3;
+            p.color = -1;
+            p.color2 = -1;
+            break;
+        default:
+            p.color = -1;
+            p.color2 = -1;
+            p.mult = 1;
+            break;
+    }
     return true;
 }
 
@@ -53,6 +77,22 @@ void Game::debugClearBoard() {
 
 void Game::start(const LevelData& level) {
     level_ = level;
+    level_.regularColors = std::clamp(level_.regularColors, 1, 9);
+    level_.minimumRowSize = std::clamp(level_.minimumRowSize, 2, N);
+    level_.startBalls = std::clamp(level_.startBalls, 0, N * N - 1);
+    level_.startNewBallsPerMove = std::clamp(level_.startNewBallsPerMove, 0, kPreviewSize);
+    level_.startUndo = std::max(0, level_.startUndo);
+    level_.startTimeLeft = std::max(0, level_.startTimeLeft);
+    level_.increaseNMoves = std::max(0, level_.increaseNMoves);
+    level_.startStepsToNextBallIncrease = std::max(0, level_.startStepsToNextBallIncrease);
+    level_.startNextStepsToNextBallIncrease = std::max(0, level_.startNextStepsToNextBallIncrease);
+    level_.jokerProb = std::clamp(level_.jokerProb, 0, 100);
+    level_.twoColorProb = std::clamp(level_.twoColorProb, 0, 100);
+    level_.bucketProb = std::clamp(level_.bucketProb, 0, 100);
+    level_.dynamiteProb = std::clamp(level_.dynamiteProb, 0, 100);
+    level_.multiplicatorProb = std::clamp(level_.multiplicatorProb, 0, 100);
+    level_.propellerProb = std::clamp(level_.propellerProb, 0, 100);
+    level_.hourglassProb = std::clamp(level_.hourglassProb, 0, 100);
     // StartNewGame does not reseed: the original seeds once at process start
     // and every new game continues the same sequence.
 
@@ -67,6 +107,8 @@ void Game::start(const LevelData& level) {
     longestRow_ = 0;
     bestCombo_ = 0;
     highestMoveScore_ = 0;
+    rowLengthHist_.fill(0);
+    comboHist_.fill(0);
     gameOver_ = false;
     timeLeft_ = level_.startTimeLeft;
     timeAccum_ = 0;
@@ -85,8 +127,38 @@ void Game::start(const LevelData& level) {
     events_.clear();
     moveAnim_ = MoveAnim{};
     pendingMove_ = false;
+    turnPhase_ = TurnPhase::Idle;
+    propellerCursor_ = 0;
+    pendingPropellers_.clear();
+    propellersActedInPass_ = false;
+    didClearThisMove_ = false;
+    comboClearedThisMove_ = false;
+    moveScoreAccum_ = 0;
+    spawnRefillGuards_ = 0;
+    queuedSpecials_.clear();
 
     placeStartBalls();
+    if (level_.startBalls > 0 && searchAndDissolveRows()) {
+        // Resolve any accidental initial rows cleanly on turn 0 (TFivepGame__StartNewGame
+        // enters state 1) without crediting initial points/stats/countdown delta.
+        score_ = 0;
+        combo_ = 0;
+        totalRows_ = 0;
+        totalBalls_ = 0;
+        longestRow_ = 0;
+        bestCombo_ = 0;
+        highestMoveScore_ = 0;
+        rowLengthHist_.fill(0);
+        comboHist_.fill(0);
+        timeLeft_ = level_.startTimeLeft;
+        comboClearedThisMove_ = false;
+        moveScoreAccum_ = 0;
+        explosions_.clear();
+        dissolves_.clear();
+        scorePopups_.clear();
+        events_.clear();
+        events_.push_back(Event::Spawn);
+    }
     // StartNewGame finishes by generating exactly nextNewBalls preview balls.
     fillPreview(nextNewBalls_);
 }
@@ -107,18 +179,18 @@ void Game::resetSchedule() {
 
 void Game::advanceSchedule() {
     if (level_.increaseNMoves <= 0) return;
-    if (stepsBallInc_ == 0) {
-        stepsBallInc_ += nextStepsBallInc_;
-        nextNewBalls_ = currentNewBalls_ + 1;
-        nextStepsBallInc_ -= 1;
-        if (stepsBallInc_ == 0) {
+    if (stepsBallInc_ <= 0) {
+        stepsBallInc_ = nextStepsBallInc_;
+        nextNewBalls_ = std::min(kPreviewSize, currentNewBalls_ + 1);
+        nextStepsBallInc_ = std::max(0, nextStepsBallInc_ - 1);
+        if (stepsBallInc_ <= 0) {
             nextStepsBallInc_ = level_.increaseNMoves;
             stepsBallInc_ = level_.increaseNMoves;
-            currentNewBalls_ += 1;
+            currentNewBalls_ = std::min(kPreviewSize, currentNewBalls_ + 1);
         }
     } else {
         stepsBallInc_ -= 1;
-        nextNewBalls_ = currentNewBalls_;
+        nextNewBalls_ = std::min(kPreviewSize, currentNewBalls_);
     }
 }
 
@@ -135,7 +207,7 @@ Piece Game::spawnPiece() {
     struct Entry { Piece p; int weight; };
     std::vector<Entry> table;
 
-    const int colours = std::max(1, level_.regularColors);
+    const int colours = std::clamp(level_.regularColors, 1, 9);
     const int regularWeight = 2000 / colours;
     for (int c = 0; c < colours; ++c) {
         Piece p; p.kind = PieceKind::Regular; p.color = c;
@@ -148,42 +220,109 @@ Piece Game::spawnPiece() {
         table.push_back({p, weight});
     };
 
-    add(PieceKind::Joker, level_.jokerProb * 10);
+    add(PieceKind::Joker, std::clamp(level_.jokerProb, 0, 100) * 10);
 
     // Colour order in the original: 0 black, 1 blue, 2 red, 3 white,
     // 4 yellow, 5 green, 6 orange, 7 lblue, 8 purple.
     static const int pairs[3][2] = {{1, 3}, {2, 6}, {5, 4}}; // blue/white, red/orange, green/yellow
     for (const auto& pair : pairs) {
-        add(PieceKind::TwoColor, level_.twoColorProb * 10, pair[0], pair[1]);
+        add(PieceKind::TwoColor, std::clamp(level_.twoColorProb, 0, 100) * 10, pair[0], pair[1]);
     }
 
-    const int multWeight = (level_.multiplicatorProb * 10) / 3;
+    const int multWeight = (std::clamp(level_.multiplicatorProb, 0, 100) * 10) / 3;
     add(PieceKind::Multiplier, multWeight, -1, -1, 3);
     add(PieceKind::Multiplier, multWeight, -1, -1, 6);
     add(PieceKind::Multiplier, multWeight, -1, -1, 9);
 
-    add(PieceKind::PaintBucket, level_.bucketProb * 10);
-    add(PieceKind::Dynamite, level_.dynamiteProb * 10);
-    add(PieceKind::Propeller, level_.propellerProb * 10);
-    add(PieceKind::Hourglass, level_.hourglassProb * 10);
+    add(PieceKind::PaintBucket, std::clamp(level_.bucketProb, 0, 100) * 10);
+    add(PieceKind::Dynamite, std::clamp(level_.dynamiteProb, 0, 100) * 10);
+    add(PieceKind::Propeller, std::clamp(level_.propellerProb, 0, 100) * 10);
+    add(PieceKind::Hourglass, std::clamp(level_.hourglassProb, 0, 100) * 10);
 
-    int total = 0;
-    for (const auto& e : table) total += e.weight;
+    int64_t total = 0;
+    for (const auto& e : table) total += int64_t(e.weight);
     if (total <= 0) {
         Piece p; p.kind = PieceKind::Regular; p.color = 0;
         return p;
     }
 
-    int roll = int(rng_.next() % uint32_t(total)) + 1;
-    for (const auto& e : table) {
-        roll -= e.weight;
-        if (roll <= 0) return e.p;
+    // Original: TBallFactory::CreateNewBall (0x004be7c0) board-cap rejection.
+    // Rejected candidates consume OriginalRng draws before rolling again.
+    Piece chosen = table.front().p;
+    int attempts = 0;
+    bool capped = false;
+    do {
+        int64_t roll = int64_t(rng_.next() % uint32_t(total)) + 1;
+        chosen = table.front().p;
+        for (const auto& e : table) {
+            roll -= int64_t(e.weight);
+            if (roll <= 0) {
+                chosen = e.p;
+                break;
+            }
+        }
+        capped = maxInstancesOnBoard(chosen.kind) <= countOnBoard(chosen);
+    } while (capped && ++attempts < 1024);
+    if (capped) {
+        Piece fallback;
+        fallback.kind = PieceKind::Regular;
+        fallback.color = 0;
+        return fallback;
     }
-    return table.front().p;
+    return chosen;
+}
+
+// Original: TPropellerJoker::+0x54 (0x004df624) returns 2;
+// TBall::+0x54 (0x0041b440) returns 10000 for all other kinds.
+int Game::maxInstancesOnBoard(PieceKind kind) {
+    return kind == PieceKind::Propeller ? 2 : 10000;
+}
+
+// Original: TAbstractBoard::CountMatchingInstances (0x00519680).
+int Game::countOnBoard(const Piece& p) const {
+    if (p.empty()) return 0;
+    int count = 0;
+    for (int y = 0; y < N; ++y) {
+        for (int x = 0; x < N; ++x) {
+            const Piece& cell = board_[y][x];
+            if (cell.kind != p.kind) continue;
+            switch (p.kind) {
+                case PieceKind::Regular:
+                    if (cell.color == p.color) ++count;
+                    break;
+                case PieceKind::TwoColor:
+                    if ((cell.color == p.color && cell.color2 == p.color2) ||
+                        (cell.color == p.color2 && cell.color2 == p.color)) {
+                        ++count;
+                    }
+                    break;
+                case PieceKind::Multiplier:
+                    if (cell.mult == p.mult) ++count;
+                    break;
+                case PieceKind::Empty:
+                case PieceKind::Joker:
+                case PieceKind::Dynamite:
+                case PieceKind::PaintBucket:
+                case PieceKind::Hourglass:
+                case PieceKind::Propeller:
+                case PieceKind::Magnet:
+                    ++count;
+                    break;
+            }
+        }
+    }
+    return count;
 }
 
 void Game::fillPreview(int count) {
-    for (int i = 0; i < count; ++i) preview_.push_back(spawnPiece());
+    // Original: TPreviewBallBuffer::Refill (0x004b2d5c) -> TriggerHint (0x004e17d4).
+    for (int i = 0; i < count; ++i) {
+        Piece p = spawnPiece();
+        if (p.kind != PieceKind::Regular) {
+            queuedSpecials_.push_back(p.kind);
+        }
+        preview_.push_back(p);
+    }
 }
 
 int Game::emptyCellCount() const {
@@ -213,7 +352,11 @@ void Game::placeStartBalls() {
     // they are not taken from the preview queue.
     if (level_.startBalls <= 0) return;
     for (int i = 0; i < level_.startBalls; ++i) {
-        placeOnRandomEmpty(spawnPiece());
+        Piece p = spawnPiece();
+        if (p.kind != PieceKind::Regular) {
+            queuedSpecials_.push_back(p.kind);
+        }
+        placeOnRandomEmpty(p);
     }
     // The original plays plop once per injection batch, not once per ball
     // (FUN_004aa360, the TBallFactory inject path).
@@ -255,6 +398,10 @@ void Game::spawnAndRefill() {
     const int count = refillCount(nextNewBalls_, emptyCellCount());
     spawnFromQueue();
     fillPreview(count);
+}
+
+void Game::spawnWave() {
+    spawnAndRefill();
 }
 
 bool Game::bfsReach(int fx, int fy, int tx, int ty) const {
@@ -345,77 +492,77 @@ bool Game::canMove(int fx, int fy, int tx, int ty) const {
 }
 
 std::vector<DissolvedStructure> Game::collectDissolvedStructures() const {
-    // The original does not scan maximal runs left to right.  It calls
-    // TAbstractBoard::SearchAndDissolveRow (0x0051731c) for a ball and
-    // DissolveAndCollectBall (0x00517ed8) walks both ways along one axis while
-    // every ball fits the *anchor* ball through TColoredBall::FitsTogetherWith
-    // (vtable +0x44, allowJoker = true).  Every special is a wildcard.
-    //
-    // Restarting the search at every ball matters: when an incompatible ball
-    // sits next to a joker, the joker still belongs to the coloured run on its
-    // other side.  The old left-to-right scan folded that joker into the dead
-    // run, so red / joker / yellow / yellow / yellow / yellow never cleared.
+    // Original: TAbstractBoard::SearchAndDissolveRow (0x0051731c) &
+    // DissolveAndCollectBall (0x00517ed8) via FitsTogetherWith (vtable +0x44).
+    // Each walk commits to a single concrete base colour (so a TwoColor ball
+    // cannot bridge two different colours into one run or duplicate collinear runs).
     std::vector<DissolvedStructure> structures;
     std::vector<std::vector<int>> seen;
 
     static const int dirs[4][2] = {{1, 0}, {0, 1}, {1, 1}, {1, -1}};
 
-    auto fitsAnchor = [](const Piece& anchor, const Piece& p) {
+    auto fitsColor = [](int c, const Piece& p) {
+        if (p.empty()) return false;
         if (p.wildcard()) return true;
-        if (p.kind == PieceKind::Regular) return anchor.matches(p.color);
-        if (p.kind == PieceKind::TwoColor)
-            return anchor.matches(p.color) || anchor.matches(p.color2);
-        return false;
+        return p.matches(c);
     };
 
     for (int sy = 0; sy < N; ++sy) {
         for (int sx = 0; sx < N; ++sx) {
             const Piece& anchor = board_[sy][sx];
-            // A wildcard cannot seed a run: the original always anchors on a
-            // coloured ball, which is also why a row of only jokers is invalid.
             if (anchor.empty() || anchor.wildcard()) continue;
 
-            for (const auto& dir : dirs) {
-                const int dx = dir[0], dy = dir[1];
-                std::vector<Cell> run{{sx, sy}};
+            int colors[2] = {anchor.color, -1};
+            int colorCount = 1;
+            if (anchor.kind == PieceKind::TwoColor && anchor.color2 != anchor.color) {
+                colors[1] = anchor.color2;
+                colorCount = 2;
+            }
 
-                for (int cx = sx + dx, cy = sy + dy; cx >= 0 && cx < N && cy >= 0 && cy < N;
-                     cx += dx, cy += dy) {
-                    const Piece& p = board_[cy][cx];
-                    if (p.empty() || !fitsAnchor(anchor, p)) break;
-                    run.push_back({cx, cy});
+            for (int ci = 0; ci < colorCount; ++ci) {
+                const int targetColor = colors[ci];
+                if (targetColor < 0) continue;
+
+                for (const auto& dir : dirs) {
+                    const int dx = dir[0], dy = dir[1];
+                    std::vector<Cell> run{{sx, sy}};
+
+                    for (int cx = sx + dx, cy = sy + dy; cx >= 0 && cx < N && cy >= 0 && cy < N;
+                         cx += dx, cy += dy) {
+                        const Piece& p = board_[cy][cx];
+                        if (!fitsColor(targetColor, p)) break;
+                        run.push_back({cx, cy});
+                    }
+
+                    std::vector<Cell> back;
+                    for (int cx = sx - dx, cy = sy - dy; cx >= 0 && cx < N && cy >= 0 && cy < N;
+                         cx -= dx, cy -= dy) {
+                        const Piece& p = board_[cy][cx];
+                        if (!fitsColor(targetColor, p)) break;
+                        back.push_back({cx, cy});
+                    }
+                    for (auto it = back.rbegin(); it != back.rend(); ++it) run.insert(run.begin(), *it);
+
+                    if (int(run.size()) < std::max(2, level_.minimumRowSize)) continue;
+
+                    std::vector<int> key;
+                    key.reserve(run.size());
+                    for (const Cell& c : run) key.push_back(c.y * N + c.x);
+                    std::sort(key.begin(), key.end());
+                    if (std::find(seen.begin(), seen.end(), key) != seen.end()) continue;
+                    seen.push_back(key);
+
+                    DissolvedStructure s;
+                    s.cells = std::move(run);
+                    s.color = targetColor;
+                    s.diagonal = (dx != 0 && dy != 0);
+                    for (const Cell& c : s.cells) {
+                        const Piece& p = board_[c.y][c.x];
+                        if (p.kind == PieceKind::Multiplier)
+                            s.maxMultiplier = std::max(s.maxMultiplier, p.mult);
+                    }
+                    structures.push_back(std::move(s));
                 }
-
-                std::vector<Cell> back;
-                for (int cx = sx - dx, cy = sy - dy; cx >= 0 && cx < N && cy >= 0 && cy < N;
-                     cx -= dx, cy -= dy) {
-                    const Piece& p = board_[cy][cx];
-                    if (p.empty() || !fitsAnchor(anchor, p)) break;
-                    back.push_back({cx, cy});
-                }
-                for (auto it = back.rbegin(); it != back.rend(); ++it) run.insert(run.begin(), *it);
-
-                if (int(run.size()) < level_.minimumRowSize) continue;
-
-                // Every coloured ball in the run anchors the same cells, so
-                // collapse the duplicates before scoring.
-                std::vector<int> key;
-                key.reserve(run.size());
-                for (const Cell& c : run) key.push_back(c.y * N + c.x);
-                std::sort(key.begin(), key.end());
-                if (std::find(seen.begin(), seen.end(), key) != seen.end()) continue;
-                seen.push_back(key);
-
-                DissolvedStructure s;
-                s.cells = run;
-                s.color = anchor.color;
-                s.diagonal = (dx != 0 && dy != 0);
-                for (const Cell& c : run) {
-                    const Piece& p = board_[c.y][c.x];
-                    if (p.kind == PieceKind::Multiplier)
-                        s.maxMultiplier = std::max(s.maxMultiplier, p.mult);
-                }
-                structures.push_back(std::move(s));
             }
         }
     }
@@ -424,11 +571,13 @@ std::vector<DissolvedStructure> Game::collectDissolvedStructures() const {
 }
 
 int Game::baseScore(int length, bool diagonal) {
-    const int idx = length + (diagonal ? 1 : 0);
-    static const int table[] = {0, 0, 0, 0, 0, 3, 5, 8, 12, 17, 23, 30, 38, 47, 57, 68, 80};
-    if (idx < 5) return 0;
-    if (idx <= 16) return table[idx];
-    return table[16] + (idx - 16) * 13;
+    if (length <= 0) return 0;
+    const int effectiveLen = length + (diagonal ? 1 : 0);
+    int points = 3;
+    for (int i = 2; i < effectiveLen - 3; ++i) {
+        points += i;
+    }
+    return points;
 }
 
 int Game::rowTimeBonus(int totalBalls) {
@@ -495,13 +644,14 @@ void Game::paintBucketSetState(const Cell& b) {
     }
 }
 
-void Game::propellerDissolve(const Cell& f) {
-    // TPropellerJoker::Dissolve scans N,S,NE,SW,E,W,SE,NW. For the first
-    // direction where the first ball has empty space beyond it, the ball is
-    // blown to the farthest empty cell in that direction.
-    static const int dx[8] = {0, 0, 1, -1, 1, -1, 1, -1};
-    static const int dy[8] = {-1, 1, -1, 1, 0, 0, 1, -1};
-    for (int d = 0; d < 8; ++d) {
+// Original: TPropellerJoker::ProcessAction (0x00419f90) with
+// TQuadDirectionHelper::NextAxis (0x00425ff4) and TQuadBoardTopology (0x004bd5dc).
+// Iterates axis pairs (0,4), (4,0), (1,5), (5,1) -> orthogonal rays N, S, W, E only.
+// Slides the nearest ball along the first active ray to the farthest empty cell.
+bool Game::propellerProcessAction(const Cell& f) {
+    static constexpr int dx[4] = {0, 0, -1, 1}; // N (0), S (4), W (1), E (5)
+    static constexpr int dy[4] = {-1, 1, 0, 0};
+    for (int d = 0; d < 4; ++d) {
         int x = f.x + dx[d], y = f.y + dy[d];
         while (x >= 0 && y >= 0 && x < N && y < N && board_[y][x].empty()) {
             x += dx[d]; y += dy[d];
@@ -520,141 +670,154 @@ void Game::propellerDissolve(const Cell& f) {
         Piece p = board_[ballY][ballX];
         board_[lastY][lastX] = p;
         board_[ballY][ballX] = Piece{};
+        if (p.kind == PieceKind::Propeller) {
+            for (size_t pi = size_t(propellerCursor_); pi < pendingPropellers_.size(); ++pi) {
+                if (pendingPropellers_[pi].x == ballX && pendingPropellers_[pi].y == ballY) {
+                    pendingPropellers_[pi] = Cell{lastX, lastY};
+                }
+            }
+        }
+        lastMoveToX_ = lastX;
+        lastMoveToY_ = lastY;
         const int dist = std::max(std::abs(lastX - ballX), std::abs(lastY - ballY));
-        // TPropellerJoker::Dissolve (0x00419f90) starts a TMovingMotor through
-        // FUN_00419acc/FUN_004899d4, the same motor family as a ball move.
-        // Use the measured 0.10 s/cell and constant speed, not a separate
-        // ease-out curve.
+        // TPropellerJoker::ProcessAction (0x00419f90) starts a TMovingMotor through
+        // FUN_00419acc/FUN_004899d4 at 0.10 s/cell and emits fan.ogg (Event::Propeller).
         propellerPushes_.push_back({ballX, ballY, lastX, lastY, p, 0,
                                     0.10f * float(std::max(1, dist))});
-        return; // the original returns after the first successful blow
+        events_.push_back(Event::Propeller);
+        return true; // returns on the first successful blow
     }
+    return false;
 }
 
+// Original: TFivepGame::ResolveDissolveAndScore (0x004a2a7c) &
+// TFivepStatistics::RecordRowLengths (0x004c0bd4).
 bool Game::searchAndDissolveRows() {
     int totalBalls = 0;
     int sumBase = 0;
     int rowsThisMove = 0;
     bool any = false;
+    bool anyExploded = false;
 
     std::vector<DissolvedStructure> structures = collectDissolvedStructures();
     while (!structures.empty()) {
         any = true;
         rowsThisMove += int(structures.size());
         std::vector<Cell> bucketCells;
-        std::vector<Cell> propellerCells;
         std::vector<int> dynamiteColors;
+        bool specialTriggered[N][N]{};
 
         // Inspect every structure before removing anything, so overlapping
-        // structures still see their original balls.
+        // structures still see their original balls and shared specials trigger once.
         for (const DissolvedStructure& s : structures) {
             combo_ += 1;
             totalBalls += int(s.cells.size());
             longestRow_ = std::max(longestRow_, int(s.cells.size()));
+            rowLengthHist_[std::clamp(int(s.cells.size()), 0, N)] += 1;
             sumBase += baseScore(int(s.cells.size()), s.diagonal) * s.maxMultiplier;
 
             bool hasDynamite = false;
             for (const Cell& c : s.cells) {
                 const Piece& p = board_[c.y][c.x];
-                if (p.kind == PieceKind::PaintBucket) bucketCells.push_back(c);
-                else if (p.kind == PieceKind::Propeller) propellerCells.push_back(c);
-                else if (p.kind == PieceKind::Dynamite) hasDynamite = true;
-                else if (p.kind == PieceKind::Hourglass) {
-                    timeLeft_ += 15;
-                    events_.push_back(Event::Hourglass);
+                if (p.kind == PieceKind::Dynamite) {
+                    hasDynamite = true;
+                } else if (!specialTriggered[c.y][c.x]) {
+                    if (p.kind == PieceKind::PaintBucket) {
+                        specialTriggered[c.y][c.x] = true;
+                        bucketCells.push_back(c);
+                    } else if (p.kind == PieceKind::Hourglass) {
+                        specialTriggered[c.y][c.x] = true;
+                        timeLeft_ += 15;
+                        events_.push_back(Event::Hourglass);
+                    }
                 }
             }
             if (hasDynamite) dynamiteColors.push_back(getMostFrequentColor(s.cells));
         }
 
-        // TDynamiteJoker::Dissolve (0x00419720) calls
-        // TAbstractBoard::SetStatusForCertainBallColor(mostFrequentColor, 6),
-        // which sets state 6 on *every* ball of that colour, including the
-        // balls of the row itself.  State 6 is the fireball state, so the row
-        // balls explode too; they do not use the normal shrink dissolve.
+        // Original SearchAndDissolveRow (0x0051731c @ 0x517a31) sets row balls to
+        // shrink dissolve (state 2) BEFORE TDynamiteBarJoker::Dissolve (0x00419720)
+        // calls ExplodeColor (0x005181d8 @ 0x5182c5, which checks ball->state == 0).
+        // Therefore row balls keep shrink dissolving while other matching board balls explode.
         auto matchesDynamiteColor = [](const Piece& p, int color) {
             return (p.kind == PieceKind::Regular && p.color == color) ||
                    (p.kind == PieceKind::TwoColor &&
                     (p.color == color || p.color2 == color));
         };
-        std::vector<Cell> explosionCells;
-        auto isExplosionCell = [&](int x, int y) {
-            for (const Cell& c : explosionCells) {
-                if (c.x == x && c.y == y) return true;
+
+        for (const DissolvedStructure& s : structures) {
+            for (const Cell& c : s.cells) {
+                Piece p = board_[c.y][c.x];
+                if (p.empty()) continue;
+                board_[c.y][c.x] = Piece{};
+                dissolves_.push_back({c.x, c.y, p, 0});
             }
-            return false;
-        };
-        for (int color : dynamiteColors) {
-            for (int y = 0; y < N; ++y) {
-                for (int x = 0; x < N; ++x) {
-                    if (matchesDynamiteColor(board_[y][x], color) &&
-                        !isExplosionCell(x, y)) {
-                        explosionCells.push_back({x, y});
+        }
+
+        if (!dynamiteColors.empty()) {
+            anyExploded = true;
+            for (int color : dynamiteColors) {
+                for (int y = 0; y < N; ++y) {
+                    for (int x = 0; x < N; ++x) {
+                        if (!board_[y][x].empty() && matchesDynamiteColor(board_[y][x], color)) {
+                            board_[y][x] = Piece{};
+                            addExplosion(x, y);
+                        }
                     }
                 }
             }
         }
 
-        // TPropellerJoker::Dissolve runs while the row is still on the board:
-        // SearchAndDissolveRow calls each ball's +0x48 before it removes the
-        // structure.  Doing this after the clear would hide the row ball the
-        // fan is supposed to blow.
-        for (const Cell& f : propellerCells) propellerDissolve(f);
-        if (!propellerCells.empty()) events_.push_back(Event::Propeller);
-
-        for (const DissolvedStructure& s : structures) {
-            for (const Cell& c : s.cells) {
-                Piece p = board_[c.y][c.x];
-                board_[c.y][c.x] = Piece{};
-                if (isExplosionCell(c.x, c.y)) addExplosion(c.x, c.y);
-                else dissolves_.push_back({c.x, c.y, p, 0});
-            }
-            // TDissolvedStructure plays plop_away (or explode) once per
-            // dissolved structure, not once per ball or per resolve pass.
-            events_.push_back(Event::Clear);
-        }
-
-        // Remove the rest of the marked colour(s); the structure cells were
-        // already removed above.
-        bool exploded = !explosionCells.empty();
-        for (const Cell& c : explosionCells) {
-            if (board_[c.y][c.x].empty()) continue;
-            board_[c.y][c.x] = Piece{};
-            addExplosion(c.x, c.y);
-        }
-        if (exploded) events_.push_back(Event::Explosion);
-
         for (const Cell& b : bucketCells) paintBucketSetState(b);
         if (!bucketCells.empty()) events_.push_back(Event::PaintBucket);
 
-        // A bucket repaint or fan push can complete new rows in the same move.
+        // A bucket repaint can complete new rows in the same pass.
         structures = collectDissolvedStructures();
     }
 
     if (any) {
+        // ResolveDissolveAndScore (0x004a2a7c) checks HasDynamite (0x004c3570)
+        // and plays explode.ogg or plop_away.ogg once per resolve, never both.
+        if (anyExploded) events_.push_back(Event::Explosion);
+        else events_.push_back(Event::Clear);
+
+        comboClearedThisMove_ = true;
         const int gained = combo_ * sumBase;
         score_ += gained;
         totalRows_ += rowsThisMove;
         totalBalls_ += totalBalls;
+        longestRow_ = std::max(longestRow_, totalBalls > 0 ? longestRow_ : 0);
         bestCombo_ = std::max(bestCombo_, combo_);
-        highestMoveScore_ = std::max(highestMoveScore_, gained);
+        moveScoreAccum_ += gained;
+        highestMoveScore_ = std::max(highestMoveScore_, moveScoreAccum_);
+        const int activeCombo = std::max(1, combo_);
+        const int basePoints = combo_ > 1 ? gained / combo_ : gained;
         scorePopups_.push_back({lastMoveToX_ >= 0 ? lastMoveToX_ : 4,
                                 lastMoveToY_ >= 0 ? lastMoveToY_ : 4,
-                                gained, 0});
+                                gained, 0, basePoints, activeCombo});
         if (level_.timeBased) {
             timeLeft_ += rowTimeBonus(totalBalls);
             if (combo_ > 1) timeLeft_ += comboTimeBonus(combo_);
         }
         if (combo_ > 1) events_.push_back(Event::Combo);
-    } else {
-        combo_ = 0;
     }
     return any;
 }
 
+// Original: TFivepStatistics::EndMove (0x004c0340).
+void Game::endMoveStatistics() {
+    if (!comboClearedThisMove_) {
+        if (combo_ > 1) {
+            comboHist_[std::clamp(combo_, 0, 32)] += 1;
+        }
+        combo_ = 0;
+    }
+    comboClearedThisMove_ = false;
+}
+
 bool Game::move(int fx, int fy, int tx, int ty) {
     const std::vector<Cell> path = findPath(fx, fy, tx, ty);
-    if (gameOver_ || pendingMove_ || moveAnim_.active || path.size() < 2) {
+    if (gameOver_ || isBusy() || moveAnim_.active || path.size() < 2) {
         events_.push_back(Event::Invalid);
         return false;
     }
@@ -675,15 +838,25 @@ bool Game::move(int fx, int fy, int tx, int ty) {
     s.longestRow = longestRow_;
     s.bestCombo = bestCombo_;
     s.highestMoveScore = highestMoveScore_;
+    s.rowLengthHist = rowLengthHist_;
+    s.comboHist = comboHist_;
     s.preview = preview_;
     s.rng = rng_;
     s.timeAccum = timeAccum_;
     s.gameOver = gameOver_;
-    // The original only offers startundo undos, so there is no reason to keep
-    // an unbounded history. Drop the oldest snapshot once the ring is full.
-    const size_t maxUndo = size_t(std::max(1, level_.startUndo));
+    s.comboClearedThisMove = comboClearedThisMove_;
+    // Keep a bounded undo depth consistent with save/load limits.
+    const size_t maxUndo = std::min<size_t>(size_t(std::max(1, level_.startUndo)), 256);
     while (undoStack_.size() >= maxUndo) undoStack_.pop_front();
     undoStack_.push_back(std::move(s));
+
+    comboClearedThisMove_ = false;
+    didClearThisMove_ = false;
+    moveScoreAccum_ = 0;
+    spawnRefillGuards_ = 0;
+    propellerCursor_ = 0;
+    pendingPropellers_.clear();
+    propellersActedInPass_ = false;
 
     Piece p = board_[fy][fx];
     board_[fy][fx] = Piece{};
@@ -709,32 +882,133 @@ bool Game::move(int fx, int fy, int tx, int ty) {
 }
 
 void Game::finishMove() {
-    if (!pendingMove_) return;
+    if (!pendingMove_ || gameOver_) return;
     pendingMove_ = false;
+    turnPhase_ = TurnPhase::PostMoveDissolve;
+    stepTurn();
+}
 
-    // The schedule advances on every completed move, including clears
-    // (0x49e0f7 and 0x49e195 in the original).
-    const bool cleared = searchAndDissolveRows();
-    advanceSchedule();
-
-    if (!cleared) {
-        spawnAndRefill();
-        if (boardFull()) {
-            gameOver_ = true;
-            events_.push_back(Event::GameOver);
+void Game::collectPendingPropellers() {
+    pendingPropellers_.clear();
+    propellerCursor_ = 0;
+    propellersActedInPass_ = false;
+    for (int y = 0; y < N; ++y) {
+        for (int x = 0; x < N; ++x) {
+            if (board_[y][x].kind == PieceKind::Propeller) {
+                pendingPropellers_.push_back(Cell{x, y});
+            }
         }
-        return;
     }
+}
 
-    // A clear normally injects nothing, but an empty board is refilled through
-    // the same queue path (FUN_004aa158 state 0 -> FUN_004aa360).
-    if (emptyCellCount() == N * N) {
-        spawnAndRefill();
+// Original: TFivepGame::ProcessPropellers (0x004a3b24) &
+// TAbstractBoard::GetNextBallHandle (0x00518464).
+bool Game::stepNextPropeller(bool postSpawn) {
+    while (propellerCursor_ < int(pendingPropellers_.size())) {
+        const Cell pos = pendingPropellers_[size_t(propellerCursor_)];
+        if (pos.x >= 0 && pos.x < N && pos.y >= 0 && pos.y < N &&
+            board_[pos.y][pos.x].kind == PieceKind::Propeller &&
+            propellerProcessAction(pos)) {
+            propellersActedInPass_ = true;
+            turnPhase_ = postSpawn ? TurnPhase::PostSpawnPropellerAnim
+                                   : TurnPhase::PostMovePropellerAnim;
+            return true;
+        }
+        ++propellerCursor_;
+    }
+    return false;
+}
+
+// Original: TFivepGame::StepTurnState (0x0049d948).
+void Game::stepTurn() {
+    while (turnPhase_ != TurnPhase::Idle && !gameOver_) {
+        switch (turnPhase_) {
+            case TurnPhase::Idle:
+                return;
+
+            case TurnPhase::PostMoveDissolve:
+                if (searchAndDissolveRows()) {
+                    didClearThisMove_ = true;
+                }
+                collectPendingPropellers();
+                turnPhase_ = TurnPhase::PostMovePropellers;
+                break;
+
+            case TurnPhase::PostMovePropellers:
+                if (stepNextPropeller(false)) {
+                    return;
+                }
+                if (propellersActedInPass_) {
+                    propellersActedInPass_ = false;
+                    if (searchAndDissolveRows()) {
+                        didClearThisMove_ = true;
+                    }
+                }
+                advanceSchedule();
+                // EndMove runs before post-spawn dissolution (0x0049d948 Case 7) so a
+                // non-clearing move resets any prior streak before random spawn clears.
+                endMoveStatistics();
+                if (!didClearThisMove_ || emptyCellCount() == N * N) {
+                    turnPhase_ = TurnPhase::Spawning;
+                } else {
+                    turnPhase_ = TurnPhase::Idle;
+                    return;
+                }
+                break;
+
+            case TurnPhase::PostMovePropellerAnim:
+                if (!propellerPushes_.empty()) return;
+                turnPhase_ = TurnPhase::PostMovePropellers;
+                break;
+
+            case TurnPhase::Spawning:
+                spawnWave();
+                turnPhase_ = TurnPhase::PostSpawnDissolve;
+                break;
+
+            case TurnPhase::PostSpawnDissolve:
+                searchAndDissolveRows();
+                collectPendingPropellers();
+                turnPhase_ = TurnPhase::PostSpawnPropellers;
+                break;
+
+            case TurnPhase::PostSpawnPropellers:
+                if (stepNextPropeller(true)) {
+                    return;
+                }
+                if (propellersActedInPass_) {
+                    propellersActedInPass_ = false;
+                    searchAndDissolveRows();
+                }
+                if (emptyCellCount() == N * N && spawnRefillGuards_ < 8 &&
+                    (!preview_.empty() || nextNewBalls_ > 0)) {
+                    ++spawnRefillGuards_;
+                    if (preview_.empty()) {
+                        fillPreview(std::max(1, refillCount(nextNewBalls_, N * N)));
+                    }
+                    turnPhase_ = TurnPhase::Spawning;
+                    break;
+                }
+                if (boardFull()) {
+                    gameOver_ = true;
+                    events_.push_back(Event::GameOver);
+                }
+                turnPhase_ = TurnPhase::Idle;
+                return;
+
+            case TurnPhase::PostSpawnPropellerAnim:
+                if (!propellerPushes_.empty()) return;
+                turnPhase_ = TurnPhase::PostSpawnPropellers;
+                break;
+        }
     }
 }
 
 bool Game::undo() {
-    if (undoStack_.empty() || undoLeft_ <= 0) return false;
+    if (gameOver_ || isBusy() || moveAnim_.active ||
+        undoStack_.empty() || undoLeft_ <= 0) {
+        return false;
+    }
     UndoState s = std::move(undoStack_.back());
     undoStack_.pop_back();
     std::copy(&s.board[0][0], &s.board[0][0] + N * N, &board_[0][0]);
@@ -752,10 +1026,13 @@ bool Game::undo() {
     longestRow_ = s.longestRow;
     bestCombo_ = s.bestCombo;
     highestMoveScore_ = s.highestMoveScore;
+    rowLengthHist_ = s.rowLengthHist;
+    comboHist_ = s.comboHist;
     preview_ = std::move(s.preview);
     rng_ = s.rng;
     timeAccum_ = s.timeAccum;
     gameOver_ = s.gameOver;
+    comboClearedThisMove_ = s.comboClearedThisMove;
     explosions_.clear();
     dissolves_.clear();
     scorePopups_.clear();
@@ -763,6 +1040,14 @@ bool Game::undo() {
     spawnAnims_.clear();
     moveAnim_ = MoveAnim{};
     pendingMove_ = false;
+    turnPhase_ = TurnPhase::Idle;
+    propellerCursor_ = 0;
+    pendingPropellers_.clear();
+    propellersActedInPass_ = false;
+    moveScoreAccum_ = 0;
+    spawnRefillGuards_ = 0;
+    didClearThisMove_ = false;
+    queuedSpecials_.clear();
     lastMoveToX_ = lastMoveToY_ = -1;
     return true;
 }
@@ -774,16 +1059,32 @@ bool Game::boardFull() const {
     return true;
 }
 
+// Original: TFivepGame::OnTimerTick (0x004a1238).
 void Game::tick(float dt) {
+    if (!std::isfinite(dt) || dt <= 0.0f) return;
     updateAnimations(dt);
     if (gameOver_) return;
     if (level_.timeBased) {
-        timeAccum_ += dt;
+        timeAccum_ += std::min(dt, 10.0f);
         while (timeAccum_ >= 1.0f) {
             timeAccum_ -= 1.0f;
-            if (timeLeft_ > 0) --timeLeft_;
+            if (timeLeft_ > 0) {
+                --timeLeft_;
+                if (timeLeft_ > 0 && timeLeft_ < 11) {
+                    events_.push_back(Event::TimeoutWarning);
+                }
+            }
             if (timeLeft_ <= 0) {
                 timeLeft_ = 0;
+                if (combo_ > 1) {
+                    comboHist_[std::clamp(combo_, 0, 32)] += 1;
+                    combo_ = 0;
+                }
+                moveAnim_.active = false;
+                pendingMove_ = false;
+                turnPhase_ = TurnPhase::Idle;
+                pendingPropellers_.clear();
+                propellersActedInPass_ = false;
                 gameOver_ = true;
                 events_.push_back(Event::GameOver);
                 break;
@@ -793,37 +1094,51 @@ void Game::tick(float dt) {
 }
 
 void Game::updateAnimations(float dt) {
-    if (moveAnim_.active) {
-        moveAnim_.t += dt;
-        if (moveAnim_.t >= moveAnim_.duration) {
-            moveAnim_.active = false;
-            finishMove();
+    if (!std::isfinite(dt) || dt <= 0.0f) return;
+    float remaining = std::min(dt, 10.0f);
+    while (remaining > 0.0f) {
+        const float step = std::min(remaining, 0.05f);
+        remaining -= step;
+
+        for (auto& e : explosions_) e.t += step;
+        explosions_.erase(std::remove_if(explosions_.begin(), explosions_.end(),
+                                         [](const Explosion& e) { return e.t >= 0.64f; }),
+                          explosions_.end());
+        for (auto& d : dissolves_) d.t += step;
+        // Oracle capture: a dissolving ball shrinks over 22 frames at 30 fps
+        // (0.73 s), the same 16-step/45.6 ms clock as the plop.
+        dissolves_.erase(std::remove_if(dissolves_.begin(), dissolves_.end(),
+                                        [](const Dissolve& d) { return d.t >= 0.73f; }),
+                         dissolves_.end());
+        for (auto& p : scorePopups_) p.t += step;
+        // Oracle capture: the blue/white score digit stays over the destination
+        // ball for the full 24-step glitzern sparkle (about 1.09 s at 30 fps).
+        scorePopups_.erase(std::remove_if(scorePopups_.begin(), scorePopups_.end(),
+                                          [](const ScorePopup& p) { return p.t >= 1.10f; }),
+                           scorePopups_.end());
+        for (auto& b : propellerPushes_) b.t += step;
+        propellerPushes_.erase(std::remove_if(propellerPushes_.begin(), propellerPushes_.end(),
+                                       [](const PropellerPush& b) { return b.t >= b.duration; }),
+                        propellerPushes_.end());
+        for (auto& s : spawnAnims_) s.t += step;
+        spawnAnims_.erase(std::remove_if(spawnAnims_.begin(), spawnAnims_.end(),
+                                         [](const SpawnAnim& s) { return s.t >= 0.73f; }),
+                          spawnAnims_.end());
+
+        if (!gameOver_) {
+            if (moveAnim_.active) {
+                moveAnim_.t += step;
+                if (moveAnim_.t >= moveAnim_.duration) {
+                    moveAnim_.active = false;
+                    finishMove();
+                }
+            } else if ((turnPhase_ == TurnPhase::PostMovePropellerAnim ||
+                        turnPhase_ == TurnPhase::PostSpawnPropellerAnim) &&
+                       propellerPushes_.empty()) {
+                stepTurn();
+            }
         }
     }
-    for (auto& e : explosions_) e.t += dt;
-    explosions_.erase(std::remove_if(explosions_.begin(), explosions_.end(),
-                                     [](const Explosion& e) { return e.t >= 0.64f; }),
-                      explosions_.end());
-    for (auto& d : dissolves_) d.t += dt;
-    // Oracle capture: a dissolving ball shrinks over 22 frames at 30 fps
-    // (0.73 s), the same 16-step/45.6 ms clock as the plop.
-    dissolves_.erase(std::remove_if(dissolves_.begin(), dissolves_.end(),
-                                    [](const Dissolve& d) { return d.t >= 0.73f; }),
-                     dissolves_.end());
-    for (auto& p : scorePopups_) p.t += dt;
-    // Oracle capture: the blue/white score digit stays over the destination
-    // ball for the full 24-step glitzern sparkle (about 1.09 s at 30 fps).
-    scorePopups_.erase(std::remove_if(scorePopups_.begin(), scorePopups_.end(),
-                                      [](const ScorePopup& p) { return p.t >= 1.10f; }),
-                       scorePopups_.end());
-    for (auto& b : propellerPushes_) b.t += dt;
-    propellerPushes_.erase(std::remove_if(propellerPushes_.begin(), propellerPushes_.end(),
-                                   [](const PropellerPush& b) { return b.t >= b.duration; }),
-                    propellerPushes_.end());
-    for (auto& s : spawnAnims_) s.t += dt;
-    spawnAnims_.erase(std::remove_if(spawnAnims_.begin(), spawnAnims_.end(),
-                                     [](const SpawnAnim& s) { return s.t >= 0.73f; }),
-                      spawnAnims_.end());
 }
 
 std::vector<Game::Event> Game::takeEvents() {
@@ -832,14 +1147,27 @@ std::vector<Game::Event> Game::takeEvents() {
     return out;
 }
 
+std::vector<PieceKind> Game::drainQueuedSpecials() {
+    std::vector<PieceKind> out = std::move(queuedSpecials_);
+    queuedSpecials_.clear();
+    return out;
+}
+
 bool Game::saveState(std::ostream& out) const {
-    out << "ALGAME 3\n";
+    if (isBusy() || moveAnim_.active) return false;
+    out << "ALGAME 5\n";
     out << score_ << ' ' << combo_ << ' ' << moves_ << ' ' << timeLeft_ << ' '
         << undoLeft_ << ' ' << (gameOver_ ? 1 : 0) << ' '
         << currentNewBalls_ << ' ' << nextNewBalls_ << ' '
         << stepsBallInc_ << ' ' << nextStepsBallInc_ << ' ' << seed_ << ' '
         << totalRows_ << ' ' << totalBalls_ << ' ' << longestRow_ << ' '
         << bestCombo_ << ' ' << highestMoveScore_ << '\n';
+
+    out << "rowhist";
+    for (int v : rowLengthHist_) out << ' ' << v;
+    out << "\ncomboHist";
+    for (int v : comboHist_) out << ' ' << v;
+    out << '\n';
 
     out << "board\n";
     writeBoard(out, board_);
@@ -855,60 +1183,87 @@ bool Game::saveState(std::ostream& out) const {
             << u.stepsBallInc << ' ' << u.nextStepsBallInc << ' '
             << u.totalRows << ' ' << u.totalBalls << ' ' << u.longestRow << ' '
             << u.bestCombo << ' ' << u.highestMoveScore << '\n';
+        out << "rowhist";
+        for (int v : u.rowLengthHist) out << ' ' << v;
+        out << "\ncomboHist";
+        for (int v : u.comboHist) out << ' ' << v;
+        out << '\n';
         out << "preview " << u.preview.size() << '\n';
         for (const Piece& p : u.preview) writePiece(out, p);
         out << "rng " << u.rng.state << '\n';
         out << "clock " << u.timeAccum << ' ' << (u.gameOver ? 1 : 0) << '\n';
+        out << "comboCleared " << (u.comboClearedThisMove ? 1 : 0) << '\n';
     }
     out << "rng " << rng_.state << '\n';
     out << "clock " << timeAccum_ << ' ' << (gameOver_ ? 1 : 0) << '\n';
+    out << "comboCleared " << (comboClearedThisMove_ ? 1 : 0) << '\n';
     return bool(out);
 }
 
 bool Game::loadState(std::istream& in) {
+    Game tmp(*this);
     std::string magic;
     int version = 0;
-    if (!(in >> magic >> version) || magic != "ALGAME" || version != 3) return false;
-
-    int gameOver = 0;
-    if (!(in >> score_ >> combo_ >> moves_ >> timeLeft_ >> undoLeft_ >> gameOver
-             >> currentNewBalls_ >> nextNewBalls_ >> stepsBallInc_
-             >> nextStepsBallInc_ >> seed_
-             >> totalRows_ >> totalBalls_ >> longestRow_
-             >> bestCombo_ >> highestMoveScore_)) {
+    if (!(in >> magic >> version) || magic != "ALGAME" ||
+        (version != 3 && version != 4 && version != 5)) {
         return false;
     }
-    score_ = std::max(0, score_);
-    combo_ = std::max(0, combo_);
-    moves_ = std::max(0, moves_);
-    timeLeft_ = std::max(0, timeLeft_);
-    undoLeft_ = std::max(0, undoLeft_);
-    currentNewBalls_ = std::clamp(currentNewBalls_, 0, kPreviewSize);
-    nextNewBalls_ = std::clamp(nextNewBalls_, 0, kPreviewSize);
-    stepsBallInc_ = std::max(0, stepsBallInc_);
-    nextStepsBallInc_ = std::max(0, nextStepsBallInc_);
-    totalRows_ = std::max(0, totalRows_);
-    totalBalls_ = std::max(0, totalBalls_);
-    longestRow_ = std::max(0, longestRow_);
-    bestCombo_ = std::max(0, bestCombo_);
-    highestMoveScore_ = std::max(0, highestMoveScore_);
-    gameOver_ = gameOver != 0;
+
+    int gameOver = 0;
+    if (!(in >> tmp.score_ >> tmp.combo_ >> tmp.moves_ >> tmp.timeLeft_ >> tmp.undoLeft_ >> gameOver
+             >> tmp.currentNewBalls_ >> tmp.nextNewBalls_ >> tmp.stepsBallInc_
+             >> tmp.nextStepsBallInc_ >> tmp.seed_
+             >> tmp.totalRows_ >> tmp.totalBalls_ >> tmp.longestRow_
+             >> tmp.bestCombo_ >> tmp.highestMoveScore_)) {
+        return false;
+    }
+    tmp.score_ = std::max(0, tmp.score_);
+    tmp.combo_ = std::max(0, tmp.combo_);
+    tmp.moves_ = std::max(0, tmp.moves_);
+    tmp.timeLeft_ = std::max(0, tmp.timeLeft_);
+    tmp.undoLeft_ = std::max(0, tmp.undoLeft_);
+    tmp.currentNewBalls_ = std::clamp(tmp.currentNewBalls_, 0, kPreviewSize);
+    tmp.nextNewBalls_ = std::clamp(tmp.nextNewBalls_, 0, kPreviewSize);
+    tmp.stepsBallInc_ = std::max(0, tmp.stepsBallInc_);
+    tmp.nextStepsBallInc_ = std::max(0, tmp.nextStepsBallInc_);
+    tmp.totalRows_ = std::max(0, tmp.totalRows_);
+    tmp.totalBalls_ = std::max(0, tmp.totalBalls_);
+    tmp.longestRow_ = std::max(0, tmp.longestRow_);
+    tmp.bestCombo_ = std::max(0, tmp.bestCombo_);
+    tmp.highestMoveScore_ = std::max(0, tmp.highestMoveScore_);
+    tmp.gameOver_ = gameOver != 0;
 
     std::string label;
-    if (!(in >> label) || label != "board" || !readBoard(in, board_)) return false;
+    if (version >= 4) {
+        if (!(in >> label) || label != "rowhist") return false;
+        for (int& v : tmp.rowLengthHist_) {
+            if (!(in >> v)) return false;
+            v = std::max(0, v);
+        }
+        if (!(in >> label) || label != "comboHist") return false;
+        for (int& v : tmp.comboHist_) {
+            if (!(in >> v)) return false;
+            v = std::max(0, v);
+        }
+    } else {
+        tmp.rowLengthHist_.fill(0);
+        tmp.comboHist_.fill(0);
+    }
+
+    if (!(in >> label) || label != "board" || !readBoard(in, tmp.board_)) return false;
 
     size_t count = 0;
-    if (!(in >> label >> count) || label != "preview" || count > 64) return false;
-    preview_.clear();
-    preview_.reserve(count);
+    if (!(in >> label >> count) || label != "preview" || count > 256) return false;
+    tmp.preview_.clear();
+    tmp.preview_.reserve(count);
     for (size_t i = 0; i < count; ++i) {
         Piece p;
         if (!readPiece(in, p)) return false;
-        preview_.push_back(p);
+        tmp.preview_.push_back(p);
     }
 
-    if (!(in >> label >> count) || label != "undo" || count > 64) return false;
-    undoStack_.clear();
+    if (!(in >> label >> count) || label != "undo" || count > 256) return false;
+    tmp.undoStack_.clear();
     for (size_t i = 0; i < count; ++i) {
         UndoState u;
         if (!readBoard(in, u.board)) return false;
@@ -918,8 +1273,34 @@ bool Game::loadState(std::istream& in) {
                  >> u.longestRow >> u.bestCombo >> u.highestMoveScore)) {
             return false;
         }
+        u.score = std::max(0, u.score);
+        u.combo = std::max(0, u.combo);
+        u.moves = std::max(0, u.moves);
+        u.timeLeft = std::max(0, u.timeLeft);
+        u.undoLeft = std::max(0, u.undoLeft);
+        u.currentNewBalls = std::clamp(u.currentNewBalls, 0, kPreviewSize);
+        u.nextNewBalls = std::clamp(u.nextNewBalls, 0, kPreviewSize);
+        u.stepsBallInc = std::max(0, u.stepsBallInc);
+        u.nextStepsBallInc = std::max(0, u.nextStepsBallInc);
+        u.totalRows = std::max(0, u.totalRows);
+        u.totalBalls = std::max(0, u.totalBalls);
+        u.longestRow = std::max(0, u.longestRow);
+        u.bestCombo = std::max(0, u.bestCombo);
+        u.highestMoveScore = std::max(0, u.highestMoveScore);
+        if (version >= 4) {
+            if (!(in >> label) || label != "rowhist") return false;
+            for (int& v : u.rowLengthHist) {
+                if (!(in >> v)) return false;
+                v = std::max(0, v);
+            }
+            if (!(in >> label) || label != "comboHist") return false;
+            for (int& v : u.comboHist) {
+                if (!(in >> v)) return false;
+                v = std::max(0, v);
+            }
+        }
         size_t previewCount = 0;
-        if (!(in >> label >> previewCount) || label != "preview" || previewCount > 64) return false;
+        if (!(in >> label >> previewCount) || label != "preview" || previewCount > 256) return false;
         u.preview.reserve(previewCount);
         for (size_t j = 0; j < previewCount; ++j) {
             Piece p;
@@ -928,27 +1309,55 @@ bool Game::loadState(std::istream& in) {
         }
         if (!(in >> label) || label != "rng" || !(in >> u.rng.state)) return false;
         int undoGameOver = 0;
-        if (!(in >> label >> u.timeAccum >> undoGameOver) || label != "clock") return false;
+        if (!(in >> label >> u.timeAccum >> undoGameOver) || label != "clock" ||
+            !std::isfinite(u.timeAccum)) {
+            return false;
+        }
+        u.timeAccum = std::clamp(u.timeAccum, 0.0f, 0.9999f);
         u.gameOver = undoGameOver != 0;
-        undoStack_.push_back(std::move(u));
+        if (version >= 5) {
+            int undoComboCleared = 0;
+            if (!(in >> label >> undoComboCleared) || label != "comboCleared") return false;
+            u.comboClearedThisMove = undoComboCleared != 0;
+        } else {
+            u.comboClearedThisMove = false;
+        }
+        tmp.undoStack_.push_back(std::move(u));
     }
 
-    // The top-level RNG and clock are the final records.  The stream restores
-    // the exact generator state, so a resumed game continues the same
-    // sequence rather than merely reseeding from the saved seed.
-    if (!(in >> label) || label != "rng" || !(in >> rng_.state)) return false;
+    if (!(in >> label) || label != "rng" || !(in >> tmp.rng_.state)) return false;
     int topGameOver = 0;
-    if (!(in >> label >> timeAccum_ >> topGameOver) || label != "clock") return false;
-    gameOver_ = topGameOver != 0;
+    if (!(in >> label >> tmp.timeAccum_ >> topGameOver) || label != "clock" ||
+        !std::isfinite(tmp.timeAccum_)) {
+        return false;
+    }
+    tmp.timeAccum_ = std::clamp(tmp.timeAccum_, 0.0f, 0.9999f);
+    tmp.gameOver_ = topGameOver != 0;
+    if (version >= 5) {
+        int topComboCleared = 0;
+        if (!(in >> label >> topComboCleared) || label != "comboCleared") return false;
+        tmp.comboClearedThisMove_ = topComboCleared != 0;
+    } else {
+        tmp.comboClearedThisMove_ = false;
+    }
 
-    explosions_.clear();
-    dissolves_.clear();
-    scorePopups_.clear();
-    propellerPushes_.clear();
-    spawnAnims_.clear();
-    events_.clear();
-    moveAnim_ = MoveAnim{};
-    pendingMove_ = false;
-    lastMoveToX_ = lastMoveToY_ = -1;
+    tmp.explosions_.clear();
+    tmp.dissolves_.clear();
+    tmp.scorePopups_.clear();
+    tmp.propellerPushes_.clear();
+    tmp.spawnAnims_.clear();
+    tmp.events_.clear();
+    tmp.moveAnim_ = MoveAnim{};
+    tmp.pendingMove_ = false;
+    tmp.turnPhase_ = TurnPhase::Idle;
+    tmp.propellerCursor_ = 0;
+    tmp.pendingPropellers_.clear();
+    tmp.propellersActedInPass_ = false;
+    tmp.moveScoreAccum_ = 0;
+    tmp.spawnRefillGuards_ = 0;
+    tmp.didClearThisMove_ = false;
+    tmp.queuedSpecials_.clear();
+    tmp.lastMoveToX_ = tmp.lastMoveToY_ = -1;
+    *this = std::move(tmp);
     return true;
 }

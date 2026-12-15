@@ -19,6 +19,10 @@ Type `10` contains the forms:
 | `TINGAMENAGFORM` | 102437 | `0x309074` |
 | `TNAME_ENTER` | 4580 | `0x32c2e4` |
 
+Note on `TTUTORIALFORM`: the embedded `TImage` JPEGs appear in the DFM stream
+starting with page 5 first, so `tools/extract_assets.py` rotates the list once
+when writing `tutorial_page1.jpg` through `tutorial_page5.jpg`.
+
 The first four bytes are `TPF0`.  Each object is a length-prefixed class name,
 a length-prefixed instance name, a property list, then child objects.  A
 property is a length-prefixed name followed by a typed value; `0` ends the

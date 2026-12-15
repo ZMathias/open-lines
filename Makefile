@@ -21,8 +21,8 @@ run: arcade-lines
 	./arcade-lines
 
 test: arcade-lines
-	SDL_VIDEODRIVER=dummy ./arcade-lines --rules-test
-	SDL_VIDEODRIVER=dummy ./arcade-lines --selftest
+	SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./arcade-lines --rules-test
+	SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./arcade-lines --selftest
 
 clean:
 	rm -f $(OBJ) $(DEPS) arcade-lines

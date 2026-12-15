@@ -11,6 +11,8 @@ export ORACLE_WINEPREFIX="${ORACLE_WINEPREFIX:-$ORACLE_ROOT/wineprefix}"
 if [ -z "${ORACLE_GAME:-}" ]; then
   if [ -d "$HOME/workspace/game_install/Arcade Lines" ]; then
     export ORACLE_GAME="$HOME/workspace/game_install/Arcade Lines"
+  elif [ -d "$ORACLE_ROOT/game" ]; then
+    export ORACLE_GAME="$ORACLE_ROOT/game"
   else
     export ORACLE_GAME="$ORACLE_ROOT/installer/app"
   fi

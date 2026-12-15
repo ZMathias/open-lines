@@ -21,8 +21,8 @@ The relevant functions are:
 | `0x00517278` | `TAbstractBoard__RecursiveFlood` | Recursive orthogonal flood |
 | `0x00423594` | `TAbstractBoardField__AddNeighbourMoveDistance` | Distance relaxation |
 | `0x004153b8` | `TBall__Move` | Follow the shortest path |
-| `0x00425254` | `TBoard__NextDirection` | Direction iterator |
-| `0x00425b00` | `TBoard__GetNeighbourBall` | Neighbour lookup |
+| `0x00425254` | `TAbstractBoardField__NextDirection` | Direction iterator |
+| `0x00425b00` | `TAbstractBoardField__GetNeighbourField` | Neighbour lookup |
 
 ### Flood
 

@@ -7,11 +7,18 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_executable(arcade-lines
     src/main.cpp
+    src/app.cpp
     src/assets.cpp
     src/audio.cpp
     src/blowfish.cpp
+    src/board_renderer.cpp
+    src/dialogs.cpp
     src/game.cpp
+    src/hints.cpp
     src/level.cpp
+    src/menu_ui.cpp
+    src/persistence.cpp
+    src/ui_draw.cpp
 )
 
 target_include_directories(arcade-lines PRIVATE src)
@@ -55,6 +62,6 @@ if(BUILD_TESTING)
     add_test(NAME rules COMMAND arcade-lines --rules-test)
     add_test(NAME selftest COMMAND arcade-lines --selftest)
     set_tests_properties(rules selftest PROPERTIES
-        ENVIRONMENT "SDL_VIDEODRIVER=dummy"
+        ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy"
         TIMEOUT 180)
 endif()

@@ -3,6 +3,9 @@ build/
 build-*/
 out/
 *.o
+*.d
+*.gch
+*.pch
 *.obj
 *.exe
 *.dll

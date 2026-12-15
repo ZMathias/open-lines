@@ -9,6 +9,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <map>
 #include <sstream>
@@ -32,11 +33,23 @@ struct DibItem {
     SpriteSheet sheet = SpriteSheet::None;
 };
 
+struct AnimInfo {
+    std::string source;
+    int steps = 0;
+    int startScale = 0;
+    int endScale = 0;
+    bool hasStartScale = false;
+    bool hasEndScale = false;
+};
+
 struct AlsDoc {
     std::map<std::string, std::string> strings;
     std::vector<DibItem> dibs;
     std::vector<DibItem> alphas;
     std::map<char, SDL_FRect> fontChars;
+    std::map<std::string, AnimInfo> anims;
+    std::map<std::string, std::string> jpgAlphas;
+    std::map<std::string, int> transformedScales;
     std::string alphaRes;
     std::string ballDibres;
     std::string sheetDibres;
@@ -64,19 +77,37 @@ bool fileExists(const std::string& path) {
     return f.good();
 }
 
+std::string toLower(std::string s) {
+    for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
 std::string attr(const std::string& tag, const std::string& name) {
-    const std::string key = name + "=";
-    size_t p = tag.find(key);
-    if (p == std::string::npos) return {};
-    p += key.size();
-    while (p < tag.size() && std::isspace(static_cast<unsigned char>(tag[p]))) ++p;
-    if (p >= tag.size()) return {};
-    const char quote = tag[p];
-    if (quote != '"' && quote != '\'') return {};
-    ++p;
-    const size_t e = tag.find(quote, p);
-    if (e == std::string::npos) return {};
-    return tag.substr(p, e - p);
+    size_t pos = 0;
+    while (pos < tag.size()) {
+        const size_t p = tag.find(name, pos);
+        if (p == std::string::npos) return {};
+        if (p > 0 && !std::isspace(static_cast<unsigned char>(tag[p - 1]))) {
+            pos = p + name.size();
+            continue;
+        }
+        size_t eq = p + name.size();
+        while (eq < tag.size() && std::isspace(static_cast<unsigned char>(tag[eq]))) ++eq;
+        if (eq >= tag.size() || tag[eq] != '=') {
+            pos = p + name.size();
+            continue;
+        }
+        size_t q = eq + 1;
+        while (q < tag.size() && std::isspace(static_cast<unsigned char>(tag[q]))) ++q;
+        if (q >= tag.size()) return {};
+        const char quote = tag[q];
+        if (quote != '"' && quote != '\'') return {};
+        ++q;
+        const size_t e = tag.find(quote, q);
+        if (e == std::string::npos) return {};
+        return tag.substr(q, e - q);
+    }
+    return {};
 }
 
 SDL_FRect parseCoords(const std::string& s) {
@@ -139,6 +170,20 @@ SDL_Texture* makeTexture(SDL_Renderer* r, const uint8_t* px, int w, int h,
     SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
     SDL_SetTextureScaleMode(t, scaleMode);
     return t;
+}
+
+Texture loadTextureFile(SDL_Renderer* r, const std::string& path,
+                        SDL_ScaleMode scaleMode = SDL_SCALEMODE_LINEAR,
+                        SDL_BlendMode blendMode = SDL_BLENDMODE_BLEND) {
+    Image img;
+    if (!loadImage(path, img)) return {};
+    Texture out;
+    out.tex = makeTexture(r, img.px.data(), img.w, img.h, scaleMode);
+    if (!out.tex) return {};
+    out.w = img.w;
+    out.h = img.h;
+    SDL_SetTextureBlendMode(out.tex, blendMode);
+    return out;
 }
 
 // Bilinear resize used only for the set1/set2 backgrounds, which the original
@@ -327,25 +372,57 @@ Assets::~Assets() {
     destroy();
 }
 
-void Assets::destroy() {
+void Assets::shutdown() {
+    destroy();
+}
+
+void Assets::destroySetVisuals() {
     if (background_.tex) SDL_DestroyTexture(background_.tex);
     if (sheet_.tex) SDL_DestroyTexture(sheet_.tex);
     if (balls_.tex) SDL_DestroyTexture(balls_.tex);
     if (font_.tex) SDL_DestroyTexture(font_.tex);
     if (title_.tex) SDL_DestroyTexture(title_.tex);
     if (glitzern_.tex) SDL_DestroyTexture(glitzern_.tex);
-    if (splash_.tex) SDL_DestroyTexture(splash_.tex);
-    if (gameOver_.tex) SDL_DestroyTexture(gameOver_.tex);
+    if (glow_.tex) SDL_DestroyTexture(glow_.tex);
+    if (particle_.tex) SDL_DestroyTexture(particle_.tex);
+    if (cloud_.tex) SDL_DestroyTexture(cloud_.tex);
     background_ = {};
     sheet_ = {};
     balls_ = {};
     font_ = {};
     title_ = {};
     glitzern_ = {};
+    glow_ = {};
+    particle_ = {};
+    cloud_ = {};
+}
+
+void Assets::destroySharedVisuals() {
+    if (splash_.tex) SDL_DestroyTexture(splash_.tex);
+    if (gameOver_.tex) SDL_DestroyTexture(gameOver_.tex);
+    for (auto& [k, t] : hintImages_) {
+        if (t.tex) SDL_DestroyTexture(t.tex);
+    }
+    hintImages_.clear();
+    for (Texture& t : tutorialPages_) {
+        if (t.tex) SDL_DestroyTexture(t.tex);
+        t = {};
+    }
+    for (Texture& t : personalArt_) {
+        if (t.tex) SDL_DestroyTexture(t.tex);
+        t = {};
+    }
     splash_ = {};
     gameOver_ = {};
+}
+
+void Assets::destroy() {
+    destroySetVisuals();
+    destroySharedVisuals();
     sounds_.clear();
     musicData_.clear();
+    originalArt_ = false;
+    renderer_ = nullptr;
 }
 
 Sprite Assets::sprite(const std::string& name) const {
@@ -368,6 +445,23 @@ const SoundData* Assets::sound(const std::string& name) const {
     return it == sounds_.end() ? nullptr : &it->second;
 }
 
+const Texture* Assets::hintImage(const std::string& key) const {
+    auto it = hintImages_.find(toLower(key));
+    return it == hintImages_.end() ? nullptr : &it->second;
+}
+
+const Texture& Assets::tutorialPage(int index) const {
+    static const Texture empty{};
+    if (index < 0 || index >= int(tutorialPages_.size())) return empty;
+    return tutorialPages_[size_t(index)];
+}
+
+const Texture& Assets::personalArt(int index) const {
+    static const Texture empty{};
+    if (index < 0 || index >= int(personalArt_.size())) return empty;
+    return personalArt_[size_t(index)];
+}
+
 bool Assets::load(SDL_Renderer* renderer, const std::string& dataDir, std::string* error,
                   int maxWidth, int maxHeight, int preferredSet) {
     // Reloading a different graphics size must not leak the old textures or
@@ -377,6 +471,7 @@ bool Assets::load(SDL_Renderer* renderer, const std::string& dataDir, std::strin
     dataDir_ = dataDir;
     originalArt_ = loadOriginal(renderer, dataDir, maxWidth, maxHeight, preferredSet);
     if (!originalArt_) {
+        destroy();
         makePlaceholder(renderer);
         if (error) *error = "Original assets not found; using placeholder art.";
     } else if (error) {
@@ -385,8 +480,17 @@ bool Assets::load(SDL_Renderer* renderer, const std::string& dataDir, std::strin
     return true;
 }
 
-bool Assets::loadOriginal(SDL_Renderer* renderer, const std::string& dir,
-                          int maxWidth, int maxHeight, int preferredSet) {
+bool Assets::reloadGraphicsSet(SDL_Renderer* renderer, int preferredSet) {
+    if (!originalArt_ || !renderer || dataDir_.empty()) return false;
+    if (preferredSet >= 1 && preferredSet <= 3 && layout_.sizeSet == preferredSet) {
+        return true;
+    }
+    renderer_ = renderer;
+    return loadSetVisuals(renderer, dataDir_, 0, 0, preferredSet);
+}
+
+bool Assets::loadSetVisuals(SDL_Renderer* renderer, const std::string& dir,
+                            int maxWidth, int maxHeight, int preferredSet) {
     struct Candidate { int set; const char* als; int w; int h; };
     static const Candidate candidates[] = {
         {3, "/resources/Blue Star_Set3.als", 1273, 890},
@@ -412,6 +516,59 @@ bool Assets::loadOriginal(SDL_Renderer* renderer, const std::string& dir,
             const std::string key = attr(tag, "key");
             const std::string value = attr(tag, "value");
             if (!key.empty() && !value.empty()) out.strings[key] = value;
+            pos = end + 1;
+        }
+        pos = 0;
+        while ((pos = text.find("<jpgres ", pos)) != std::string::npos) {
+            const size_t end = text.find('>', pos);
+            if (end == std::string::npos) break;
+            const std::string tag = text.substr(pos, end - pos + 1);
+            const std::string name = attr(tag, "name");
+            const std::string alpha = attr(tag, "alpha");
+            if (!name.empty() && !alpha.empty()) out.jpgAlphas[name] = alpha;
+            pos = end + 1;
+        }
+        pos = 0;
+        while ((pos = text.find("<transformanimation ", pos)) != std::string::npos) {
+            const size_t end = text.find('>', pos);
+            if (end == std::string::npos) break;
+            const std::string tag = text.substr(pos, end - pos + 1);
+            const std::string name = attr(tag, "name");
+            if (!name.empty()) {
+                AnimInfo info;
+                info.source = attr(tag, "source");
+                const std::string stepsVal = attr(tag, "steps");
+                if (!stepsVal.empty()) {
+                    try { info.steps = std::stoi(stepsVal); } catch (...) {}
+                }
+                const std::string startVal = attr(tag, "startscale");
+                if (!startVal.empty()) {
+                    try {
+                        info.startScale = std::stoi(startVal);
+                        info.hasStartScale = true;
+                    } catch (...) {}
+                }
+                const std::string endVal = attr(tag, "endscale");
+                if (!endVal.empty()) {
+                    try {
+                        info.endScale = std::stoi(endVal);
+                        info.hasEndScale = true;
+                    } catch (...) {}
+                }
+                out.anims[name] = std::move(info);
+            }
+            pos = end + 1;
+        }
+        pos = 0;
+        while ((pos = text.find("<transformedres ", pos)) != std::string::npos) {
+            const size_t end = text.find('>', pos);
+            if (end == std::string::npos) break;
+            const std::string tag = text.substr(pos, end - pos + 1);
+            const std::string name = toLower(attr(tag, "name"));
+            const std::string scaleVal = attr(tag, "scale");
+            if (!name.empty() && !scaleVal.empty()) {
+                try { out.transformedScales[name] = std::stoi(scaleVal); } catch (...) {}
+            }
             pos = end + 1;
         }
         parseCollections(text, "dibcollection", false, out);
@@ -475,6 +632,8 @@ bool Assets::loadOriginal(SDL_Renderer* renderer, const std::string& dir,
     }
     if (sizeSet == 0 || als.empty()) return false;
 
+    destroySetVisuals();
+
     layout_ = AlsLayout{};
     layout_.sizeSet = sizeSet;
     layout_.prefix = "set" + std::to_string(sizeSet) + "_";
@@ -500,6 +659,8 @@ bool Assets::loadOriginal(SDL_Renderer* renderer, const std::string& dir,
         layout_.timeY = 480;
         layout_.timeCaptionX = 28;
         layout_.timeCaptionY = 367;
+        layout_.timeBewellX = 25;
+        layout_.timeBewellY = 430;
         layout_.previewCaptionX = 1107;
         layout_.previewCaptionY = 35;
         layout_.titleX = 8;
@@ -508,6 +669,14 @@ bool Assets::loadOriginal(SDL_Renderer* renderer, const std::string& dir,
         layout_.soundButtonY = 758;
         layout_.musicButtonX = 162;
         layout_.musicButtonY = 758;
+        layout_.ballSfx1OffsetX = -7;
+        layout_.ballSfx1OffsetY = -7;
+        layout_.hintOfferX = 952;
+        layout_.hintOfferY = 60;
+        layout_.particleSteps = 10;
+        layout_.cloudStartScale = 0.89f;
+        layout_.cloudEndScale = 0.60f;
+        layout_.particleFile = "bluestar_set3_particle.tga";
     } else if (sizeSet == 2) {
         layout_.backgroundW = 913;
         layout_.backgroundH = 638;
@@ -525,6 +694,8 @@ bool Assets::loadOriginal(SDL_Renderer* renderer, const std::string& dir,
         layout_.timeY = 342;
         layout_.timeCaptionX = 20;
         layout_.timeCaptionY = 265;
+        layout_.timeBewellX = 15;
+        layout_.timeBewellY = 306;
         layout_.previewCaptionX = 790;
         layout_.previewCaptionY = 28;
         layout_.titleX = 5;
@@ -533,6 +704,14 @@ bool Assets::loadOriginal(SDL_Renderer* renderer, const std::string& dir,
         layout_.soundButtonY = 555;
         layout_.musicButtonX = 135;
         layout_.musicButtonY = 555;
+        layout_.ballSfx1OffsetX = -4;
+        layout_.ballSfx1OffsetY = -4;
+        layout_.hintOfferX = 667;
+        layout_.hintOfferY = 42;
+        layout_.particleSteps = 5;
+        layout_.cloudStartScale = 0.60f;
+        layout_.cloudEndScale = 0.40f;
+        layout_.particleFile = "bluestar_set3_particle.tga";
     }
 
     layout_.backgroundW = get("background_sizex", layout_.backgroundW);
@@ -560,6 +739,11 @@ bool Assets::loadOriginal(SDL_Renderer* renderer, const std::string& dir,
     layout_.timeCaption2000Y = get("timecaption2000y", layout_.timeCaptionY);
     layout_.timeBewellX = get("timebewellx", layout_.timeBewellX);
     layout_.timeBewellY = get("timebewelly", layout_.timeBewellY);
+    layout_.timeBewellScale = (sizeSet == 1) ? 0.454f : (sizeSet == 2 ? 0.717f : 1.0f);
+    if (auto it = doc.transformedScales.find(toLower(p + "timebewell.jpg"));
+        it != doc.transformedScales.end() && it->second > 0) {
+        layout_.timeBewellScale = float(it->second) / 1000.0f;
+    }
 
     layout_.previewCaptionX = get("previewcaption0x", layout_.previewCaptionX);
     layout_.previewCaptionY = get("previewcaption0y", layout_.previewCaptionY);
@@ -586,6 +770,38 @@ bool Assets::loadOriginal(SDL_Renderer* renderer, const std::string& dir,
     layout_.musicButtonX = get("musicbuttonx", layout_.musicButtonX);
     layout_.musicButtonY = get("musicbuttony", layout_.musicButtonY);
 
+    layout_.ballSfx1OffsetX = get("ballsfx1offsetx", layout_.ballSfx1OffsetX);
+    layout_.ballSfx1OffsetY = get("ballsfx1offsety", layout_.ballSfx1OffsetY);
+    layout_.hintOfferX = get("hintofferx", layout_.hintOfferX);
+    layout_.hintOfferY = get("hintoffery", layout_.hintOfferY);
+    if (auto it = doc.strings.find("selection_glow_pos"); it != doc.strings.end()) {
+        layout_.selectionGlowBelow = toLower(it->second) != "above";
+    }
+    if (auto it = doc.strings.find("selection_playmode"); it != doc.strings.end()) {
+        layout_.selectionPingPong = toLower(it->second) != "forward";
+    }
+
+    std::string glowFile = "bluestar_set" + std::to_string(sizeSet) + "_glowstill.tga";
+    if (auto it = doc.anims.find(p + "glow.jpg"); it != doc.anims.end()) {
+        const AnimInfo& a = it->second;
+        if (!a.source.empty()) glowFile = a.source;
+        if (a.steps > 0) layout_.glowSteps = a.steps;
+        if (a.hasStartScale) layout_.glowStartScale = float(a.startScale) / 1000.0f;
+        if (a.hasEndScale) layout_.glowEndScale = float(a.endScale) / 1000.0f;
+    }
+    if (auto it = doc.anims.find(p + "particleanim"); it != doc.anims.end()) {
+        const AnimInfo& a = it->second;
+        if (!a.source.empty()) layout_.particleFile = a.source;
+        if (a.steps > 0) layout_.particleSteps = a.steps;
+    }
+    std::string cloudFile = "bluestar_cloud.tga";
+    if (auto it = doc.anims.find("cloud_plopping_up.jpg"); it != doc.anims.end()) {
+        const AnimInfo& a = it->second;
+        if (!a.source.empty()) cloudFile = a.source;
+        if (a.hasStartScale) layout_.cloudStartScale = float(a.startScale) / 1000.0f;
+        if (a.hasEndScale) layout_.cloudEndScale = float(a.endScale) / 1000.0f;
+    }
+
     // Register every sprite from the .als collections under a normalized name.
     for (const DibItem& d : doc.dibs) {
         Sprite s;
@@ -607,7 +823,10 @@ bool Assets::loadOriginal(SDL_Renderer* renderer, const std::string& dir,
     Image ball, alpha;
     const bool haveBall = loadImage(resDir + ballFile, ball);
     const bool haveAlpha = loadImage(resDir + alphaFile, alpha);
-    if (!haveBall) return false;
+    if (!haveBall) {
+        destroySetVisuals();
+        return false;
+    }
 
     Image ballOut;
     ballOut.w = ball.w;
@@ -657,7 +876,10 @@ bool Assets::loadOriginal(SDL_Renderer* renderer, const std::string& dir,
 
     // Full-resolution layout sheet, used for the HUD captions and buttons.
     Image sheet;
-    if (!loadImage(resDir + sheetFile, sheet)) return false;
+    if (!loadImage(resDir + sheetFile, sheet)) {
+        destroySetVisuals();
+        return false;
+    }
     sheet_.tex = makeTexture(renderer, sheet.px.data(), sheet.w, sheet.h);
     sheet_.w = sheet.w;
     sheet_.h = sheet.h;
@@ -718,6 +940,75 @@ bool Assets::loadOriginal(SDL_Renderer* renderer, const std::string& dir,
         font_.h = fontOut.h;
     }
 
+    // Optional selection glow, particle glint, and hint cloud FX art.
+    {
+        const std::string fallbackGlow = "bluestar_set" + std::to_string(sizeSet) + "_glowstill.tga";
+        glow_ = loadTextureFile(renderer, resDir + glowFile, SDL_SCALEMODE_LINEAR, SDL_BLENDMODE_ADD);
+        if (!glow_.tex && glowFile != fallbackGlow) {
+            glow_ = loadTextureFile(renderer, resDir + fallbackGlow, SDL_SCALEMODE_LINEAR, SDL_BLENDMODE_ADD);
+        }
+    }
+    {
+        const std::string fallbackParticle =
+            sizeSet == 1 ? "bluestar_set1_particle.tga" : "bluestar_set3_particle.tga";
+        particle_ = loadTextureFile(renderer, resDir + layout_.particleFile,
+                                    SDL_SCALEMODE_LINEAR, SDL_BLENDMODE_ADD);
+        if (!particle_.tex && layout_.particleFile != fallbackParticle) {
+            particle_ = loadTextureFile(renderer, resDir + fallbackParticle,
+                                        SDL_SCALEMODE_LINEAR, SDL_BLENDMODE_ADD);
+        }
+    }
+    {
+        const std::string fallbackCloud = "bluestar_cloud.tga";
+        Image cloud;
+        std::string loadedCloudName = cloudFile;
+        bool haveCloud = loadImage(resDir + cloudFile, cloud);
+        if (!haveCloud && cloudFile != fallbackCloud) {
+            loadedCloudName = fallbackCloud;
+            haveCloud = loadImage(resDir + fallbackCloud, cloud);
+        }
+        if (haveCloud) {
+            std::string cloudAlphaFile = "bluestar_cloud_a.tga";
+            if (auto it = doc.jpgAlphas.find(loadedCloudName); it != doc.jpgAlphas.end()) {
+                cloudAlphaFile = it->second;
+            }
+            Image cloudAlpha;
+            if (loadImage(resDir + cloudAlphaFile, cloudAlpha) &&
+                cloud.w > 0 && cloud.h > 0 && cloudAlpha.w > 0 && cloudAlpha.h > 0) {
+                for (int y = 0; y < cloud.h; ++y) {
+                    const int ay = (cloudAlpha.h == cloud.h)
+                                       ? y
+                                       : int(float(y) * float(cloudAlpha.h) / float(cloud.h));
+                    for (int x = 0; x < cloud.w; ++x) {
+                        const int ax = (cloudAlpha.w == cloud.w)
+                                           ? x
+                                           : int(float(x) * float(cloudAlpha.w) / float(cloud.w));
+                        const uint8_t a = cloudAlpha.px[(size_t(ay) * cloudAlpha.w + ax) * 4];
+                        cloud.px[(size_t(y) * cloud.w + x) * 4 + 3] = a;
+                    }
+                }
+            }
+            cloud_.tex = makeTexture(renderer, cloud.px.data(), cloud.w, cloud.h,
+                                     SDL_SCALEMODE_LINEAR);
+            if (cloud_.tex) {
+                cloud_.w = cloud.w;
+                cloud_.h = cloud.h;
+                SDL_SetTextureBlendMode(cloud_.tex, SDL_BLENDMODE_BLEND);
+            }
+        }
+    }
+
+    return background_.tex && balls_.tex;
+}
+
+bool Assets::loadOriginal(SDL_Renderer* renderer, const std::string& dir,
+                          int maxWidth, int maxHeight, int preferredSet) {
+    if (!loadSetVisuals(renderer, dir, maxWidth, maxHeight, preferredSet)) {
+        return false;
+    }
+
+    const std::string resDir = dir + "/resources/";
+
     // Original TMainForm splash art (400x240 in the 1.81 assets).
     Image splash;
     if (loadImage(resDir + "splashscreen0.jpg", splash)) {
@@ -738,6 +1029,46 @@ bool Assets::loadOriginal(SDL_Renderer* renderer, const std::string& dir,
                                     SDL_SCALEMODE_LINEAR);
         gameOver_.w = gameOver.w;
         gameOver_.h = gameOver.h;
+    }
+
+    // Optional hint illustrations in <dataDir>/hints/.
+    {
+        namespace fs = std::filesystem;
+        const fs::path hintsDir = fs::path(dir) / "hints";
+        std::error_code ec;
+        if (fs::exists(hintsDir, ec) && fs::is_directory(hintsDir, ec)) {
+            for (const auto& entry : fs::directory_iterator(hintsDir, ec)) {
+                if (ec) break;
+                if (!entry.is_regular_file(ec)) continue;
+                const std::string ext = toLower(entry.path().extension().string());
+                if (ext != ".bmp" && ext != ".jpg" && ext != ".jpeg" &&
+                    ext != ".png" && ext != ".tga") {
+                    continue;
+                }
+                const std::string stem = toLower(entry.path().stem().string());
+                if (stem.empty()) continue;
+                int w = 0, h = 0, comp = 0;
+                stbi_uc* data = stbi_load(entry.path().string().c_str(), &w, &h, &comp, 4);
+                if (!data) continue;
+                SDL_Texture* tex = makeTexture(renderer, data, w, h, SDL_SCALEMODE_LINEAR);
+                stbi_image_free(data);
+                if (!tex) continue;
+                if (auto old = hintImages_.find(stem); old != hintImages_.end() && old->second.tex) {
+                    SDL_DestroyTexture(old->second.tex);
+                }
+                hintImages_[stem] = Texture{tex, w, h};
+            }
+        }
+    }
+
+    // Optional tutorial pages and personal-best art.
+    for (size_t i = 0; i < tutorialPages_.size(); ++i) {
+        const std::string path = resDir + "tutorial_page" + std::to_string(i + 1) + ".jpg";
+        tutorialPages_[i] = loadTextureFile(renderer, path, SDL_SCALEMODE_LINEAR, SDL_BLENDMODE_BLEND);
+    }
+    for (size_t i = 0; i < personalArt_.size(); ++i) {
+        const std::string path = resDir + "personal_" + std::to_string(i) + ".jpg";
+        personalArt_[i] = loadTextureFile(renderer, path, SDL_SCALEMODE_LINEAR, SDL_BLENDMODE_BLEND);
     }
 
     // Sounds
@@ -803,18 +1134,23 @@ void Assets::makePlaceholder(SDL_Renderer* renderer) {
         addSprite(layout_, regularNames[i], col * 36, row * 36, 36, 36);
     }
 
-    // Two-color placeholders: split circles.
+    // Two-color placeholders: split circles matching (color, color2) pairs:
+    // (1:blue/3:white), (2:red/6:orange), (5:green/4:yellow) in palette order:
+    // 0:yellow, 1:white, 2:green, 3:red, 4:purple, 5:orange, 6:lblue, 7:black, 8:blue
     const int twoCells[3][2] = {{2,0},{3,0},{4,0}};
     static const char* twoNames[3] = {"twocolorredorange", "twocolorgreenyellow", "twocolorbluewhite"};
+    static const int twoPaletteIdx[3][2] = {{3, 5}, {2, 0}, {8, 1}};
     for (int i = 0; i < 3; ++i) {
         const int col = twoCells[i][0], row = twoCells[i][1];
+        const int cBot = twoPaletteIdx[i][1];
+        const int cTop = twoPaletteIdx[i][0];
         fillCircle(atlas.px, atlas.w, atlas.h, col * 36 + 18, row * 36 + 18, 16,
-                   palette[(i * 3 + 3) % 9][0], palette[(i * 3 + 3) % 9][1], palette[(i * 3 + 3) % 9][2]);
+                   palette[cBot][0], palette[cBot][1], palette[cBot][2]);
         for (int y = 0; y < 18; ++y)
             for (int x = 0; x < 36; ++x)
                 if ((x - 18) * (x - 18) + (y - 18) * (y - 18) <= 256)
                     setPixel(atlas.px, atlas.w, atlas.h, col * 36 + x, row * 36 + y,
-                             palette[(i * 3 + 6) % 9][0], palette[(i * 3 + 6) % 9][1], palette[(i * 3 + 6) % 9][2], 255);
+                             palette[cTop][0], palette[cTop][1], palette[cTop][2], 255);
         addSprite(layout_, twoNames[i], col * 36, row * 36, 36, 36);
     }
 
@@ -837,11 +1173,132 @@ void Assets::makePlaceholder(SDL_Renderer* renderer) {
     for (int i = 0; i < 14; ++i) {
         const int col = (i + 1) % 6;
         const int row = 3 + (i + 1) / 6;
+        const int cx = col * 36 + 18;
+        const int cy = row * 36 + 18;
+        const float u = float(i) / 13.0f;
+        const float rad = 5.0f + u * 12.0f;
+        const float fade = 1.0f - u * 0.72f;
+        const uint8_t cr = uint8_t(255.0f - u * 35.0f);
+        const uint8_t cg = uint8_t(std::clamp(235.0f - u * 170.0f, 0.0f, 255.0f));
+        const uint8_t cb = uint8_t(std::clamp(130.0f - u * 115.0f, 0.0f, 255.0f));
+        for (int y = cy - 17; y <= cy + 17; ++y) {
+            for (int x = cx - 17; x <= cx + 17; ++x) {
+                const float d = std::hypot(float(x - cx), float(y - cy));
+                if (d <= rad) {
+                    const float edge = std::clamp(1.0f - std::max(0.0f, d - rad * 0.65f) / std::max(1.0f, rad * 0.35f), 0.0f, 1.0f);
+                    setPixel(atlas.px, atlas.w, atlas.h, x, y, cr, cg, cb,
+                             uint8_t(std::clamp(edge * fade, 0.0f, 1.0f) * 255.0f));
+                }
+            }
+        }
         addSprite(layout_, "explosion" + std::to_string(i), col * 36, row * 36, 36, 36);
     }
-    addSprite(layout_, "empty", 0, 3, 36, 36);
 
     balls_.tex = makeTexture(renderer, atlas.px.data(), atlas.w, atlas.h);
     balls_.w = atlas.w;
     balls_.h = atlas.h;
+
+    // Procedural additive glowing ring for ball selection.
+    {
+        constexpr int S = 42;
+        Image glow;
+        glow.w = S;
+        glow.h = S;
+        glow.px.assign(size_t(S) * S * 4, 0);
+        const float c = float(S - 1) * 0.5f;
+        for (int y = 0; y < S; ++y) {
+            for (int x = 0; x < S; ++x) {
+                const float dx = float(x) - c;
+                const float dy = float(y) - c;
+                const float r = std::sqrt(dx * dx + dy * dy);
+                const float dr = (r - 13.5f) / 3.8f;
+                float intensity = std::exp(-dr * dr);
+                if (r > 20.5f) intensity = 0.0f;
+                const uint8_t cr = uint8_t(std::clamp(intensity * 40.0f, 0.0f, 255.0f));
+                const uint8_t cg = uint8_t(std::clamp(intensity * 110.0f, 0.0f, 255.0f));
+                const uint8_t cb = uint8_t(std::clamp(intensity * 235.0f, 0.0f, 255.0f));
+                setPixel(glow.px, S, S, x, y, cr, cg, cb, 255);
+            }
+        }
+        glow_.tex = makeTexture(renderer, glow.px.data(), S, S, SDL_SCALEMODE_LINEAR);
+        if (glow_.tex) {
+            glow_.w = S;
+            glow_.h = S;
+            SDL_SetTextureBlendMode(glow_.tex, SDL_BLENDMODE_ADD);
+        }
+    }
+
+    // Procedural additive 4-point star glint for idle ball particles.
+    {
+        constexpr int S = 11;
+        Image part;
+        part.w = S;
+        part.h = S;
+        part.px.assign(size_t(S) * S * 4, 0);
+        const float c = float(S - 1) * 0.5f;
+        for (int y = 0; y < S; ++y) {
+            for (int x = 0; x < S; ++x) {
+                const float ax = std::abs(float(x) - c) / c;
+                const float ay = std::abs(float(y) - c) / c;
+                const float rayH = std::max(0.0f, 1.0f - ax) * std::exp(-ay * ay * 12.0f);
+                const float rayV = std::max(0.0f, 1.0f - ay) * std::exp(-ax * ax * 12.0f);
+                const float core = std::exp(-(ax * ax + ay * ay) * 6.0f);
+                float intensity = std::clamp(0.75f * (rayH + rayV) + 0.55f * core, 0.0f, 1.0f);
+                if (intensity < 0.02f) intensity = 0.0f;
+                const uint8_t cr = uint8_t(std::clamp(intensity * 215.0f, 0.0f, 255.0f));
+                const uint8_t cg = uint8_t(std::clamp(intensity * 205.0f, 0.0f, 255.0f));
+                const uint8_t cb = uint8_t(std::clamp(intensity * 255.0f, 0.0f, 255.0f));
+                setPixel(part.px, S, S, x, y, cr, cg, cb, 255);
+            }
+        }
+        particle_.tex = makeTexture(renderer, part.px.data(), S, S, SDL_SCALEMODE_LINEAR);
+        if (particle_.tex) {
+            particle_.w = S;
+            particle_.h = S;
+            SDL_SetTextureBlendMode(particle_.tex, SDL_BLENDMODE_ADD);
+        }
+    }
+
+    // Procedural soft rounded thought bubble for hint offers.
+    {
+        constexpr int W = 132;
+        constexpr int H = 94;
+        Image cld;
+        cld.w = W;
+        cld.h = H;
+        cld.px.assign(size_t(W) * H * 4, 0);
+        struct Circle { float cx, cy, r; };
+        static const Circle lobes[] = {
+            {44.0f, 44.0f, 25.0f},
+            {68.0f, 34.0f, 28.0f},
+            {92.0f, 44.0f, 24.0f},
+            {52.0f, 54.0f, 21.0f},
+            {82.0f, 54.0f, 21.0f},
+            {34.0f, 77.0f, 7.0f},
+            {21.0f, 86.0f, 4.0f},
+        };
+        for (int y = 0; y < H; ++y) {
+            for (int x = 0; x < W; ++x) {
+                float d = 1e6f;
+                for (const Circle& c : lobes) {
+                    const float dx = float(x) - c.cx;
+                    const float dy = float(y) - c.cy;
+                    d = std::min(d, std::sqrt(dx * dx + dy * dy) - c.r);
+                }
+                const float alphaF = std::clamp(0.75f - d, 0.0f, 1.0f);
+                const float border = std::clamp((d + 2.2f) / 2.2f, 0.0f, 1.0f);
+                const uint8_t r = uint8_t(246.0f * (1.0f - border) + 145.0f * border);
+                const uint8_t g = uint8_t(250.0f * (1.0f - border) + 170.0f * border);
+                const uint8_t b = uint8_t(255.0f * (1.0f - border) + 205.0f * border);
+                const uint8_t a = uint8_t(alphaF * 255.0f);
+                setPixel(cld.px, W, H, x, y, r, g, b, a);
+            }
+        }
+        cloud_.tex = makeTexture(renderer, cld.px.data(), W, H, SDL_SCALEMODE_LINEAR);
+        if (cloud_.tex) {
+            cloud_.w = W;
+            cloud_.h = H;
+            SDL_SetTextureBlendMode(cloud_.tex, SDL_BLENDMODE_BLEND);
+        }
+    }
 }

@@ -138,7 +138,7 @@ std::vector<uint8_t> customBase64Decode(const std::string& text) {
         int v[4] = {0, 0, 0, 0};
         const size_t n = std::min<size_t>(4, s.size() - i);
         for (size_t k = 0; k < n; ++k) v[k] = b64Value(s[i + k]);
-        out.push_back(uint8_t((v[0] << 2) | (v[1] >> 4)));
+        if (n >= 2) out.push_back(uint8_t((v[0] << 2) | (v[1] >> 4)));
         if (n >= 3) out.push_back(uint8_t(((v[1] & 0x0f) << 4) | (v[2] >> 2)));
         if (n >= 4) out.push_back(uint8_t(((v[2] & 0x03) << 6) | v[3]));
     }
@@ -181,6 +181,8 @@ std::vector<uint8_t> decryptFpl(const std::vector<uint8_t>& raw, const std::stri
     else return {};
 
     std::vector<uint8_t> data = customBase64Decode(text);
+    if (data.empty() || (data.size() % 8) != 0) return {};
+
     Blowfish bf;
     bf.setKey(std::vector<uint8_t>(key.begin(), key.end()));
 
@@ -188,11 +190,11 @@ std::vector<uint8_t> decryptFpl(const std::vector<uint8_t>& raw, const std::stri
         bf.decryptBlock(data.data() + i);
     }
 
-    if (!data.empty()) {
-        const uint8_t pad = data.back();
-        if (pad >= 1 && pad <= 8 && pad <= data.size()) {
-            data.resize(data.size() - pad);
-        }
+    const uint8_t pad = data.back();
+    if (pad < 1 || pad > 8 || pad > data.size()) return {};
+    for (size_t i = data.size() - pad; i < data.size(); ++i) {
+        if (data[i] != pad) return {};
     }
+    data.resize(data.size() - pad);
     return data;
 }

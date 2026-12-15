@@ -50,8 +50,23 @@ total:   2253
 ## Selection
 
 `TBallFactory__CreateNewBall` (`0x004be7c0`) draws a uniform integer in
-`[1, total]` and walks the table, subtracting each weight until the remainder
-is ≤ 0. The port uses the same walk.
+`[1, total]` and walks the weighted table, subtracting each weight until the
+remainder is ≤ 0. It wraps that roll in a `do ... while` rejection loop:
+
+```text
+do {
+    pick candidate template by weighted LCG roll
+    trialAllowed = levelCheck(candidate)
+    currentCountOnBoard = TAbstractBoard__CountMatchingInstances(board, candidate)
+    maxOnBoard = candidate->vtable[+0x54]()   // GetMaxInstancesOnBoard
+} while (maxOnBoard <= currentCountOnBoard || !trialAllowed)
+```
+
+`TAbstractBoard__CountMatchingInstances` (`0x00519680`) counts balls on the
+board whose class name matches the chosen template. Template vtable `+0x54`
+(`TBall__GetMaxInstancesOnBoard` `0x0041b440`) returns `10000` for every piece
+except `TPropellerJoker__GetMaxInstancesOnBoard` (`0x004df624`), which returns
+**`2`** — capping propellers on the board at 2.
 
 The original RNG is `FUN_0042f8d0`, a thunk to `FUN_0060d7e4`, the compiler
 runtime's 32-bit LCG:
@@ -103,7 +118,9 @@ now uses the uniform empty-cell pick.
 
 ## Spawn timing and queue
 
-`FUN_004aa360` (called from the post-move state machine) is:
+`TFivepGame__InjectBalls` (`0x004aa360`, called from `TFivepGame__StepTurnState`
+`0x0049d948` state 7 on non-clearing moves, and from `TFivepGame__SetState`
+`0x004aa158` when transitioning to state 0 on a completely empty board) is:
 
 ```text
 count = level->nextNewBalls
@@ -204,9 +221,11 @@ starts at 4.
 The port implements the recurrence in `Game::advanceSchedule` and calls it on
 every completed move.
 
-A clearing move does **not** advance the schedule and does **not** drop new
-balls. If a clear empties the board, the original refills it from the preview;
-the port does the same.
+Every completed move, including a clearing move, advances the schedule
+(`0x0049e0f7` and `0x0049e195`), though a clearing move does **not** drop new
+balls unless the clear empties the board completely; then `TFivepGame__SetState(0)`
+(`0x004aa158`) triggers `TFivepGame__InjectBalls` (`0x004aa360`). The port runs
+the same schedule and empty-board refill rules.
 
 ## Mode mapping
 

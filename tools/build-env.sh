@@ -14,10 +14,12 @@
 
 export ARC="${ARC:-/home/archvm/opt/arcade/root}"
 
-export PATH="$ARC/usr/bin:$PATH"
-export LD_LIBRARY_PATH="$ARC/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-export PKG_CONFIG_PATH="$ARC/usr/lib/pkgconfig:$ARC/usr/share/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
-export PKG_CONFIG_SYSROOT_DIR="$ARC"
+if [ -d "$ARC" ]; then
+  export PATH="$ARC/usr/bin:$PATH"
+  export LD_LIBRARY_PATH="$ARC/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  export PKG_CONFIG_PATH="$ARC/usr/lib/pkgconfig:$ARC/usr/share/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+  export PKG_CONFIG_SYSROOT_DIR="$ARC"
+fi
 
 # Configure once:
 #   cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release

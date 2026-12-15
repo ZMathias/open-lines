@@ -9,7 +9,7 @@
 //
 // Build (from the repo root):
 //   . tools/build-env.sh
-//   g++ -std=c++17 -Isrc tools/fpl_tool.cpp src/blowfish.cpp -o build/fpl_tool
+//   g++ -std=c++20 -Isrc tools/fpl_tool.cpp src/blowfish.cpp -o build/fpl_tool
 //
 // Usage:
 //   build/fpl_tool decrypt <in.fpl> <out.xml>
@@ -42,17 +42,32 @@ void writeAll(const std::string& path, const std::vector<uint8_t>& data) {
         std::exit(2);
     }
     f.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
+    f.flush();
+    if (!f) {
+        std::cerr << "failed while writing " << path << "\n";
+        std::exit(2);
+    }
 }
 
 bool replaceAttr(std::string& xml, const std::string& key, const std::string& value) {
+    if (value.find('"') != std::string::npos ||
+        value.find('<') != std::string::npos ||
+        value.find('>') != std::string::npos) {
+        return false;
+    }
     const std::string needle = key + "=\"";
-    size_t p = xml.find(needle);
-    if (p == std::string::npos) return false;
-    p += needle.size();
-    const size_t e = xml.find('"', p);
-    if (e == std::string::npos) return false;
-    xml.replace(p, e - p, value);
-    return true;
+    size_t p = 0;
+    while ((p = xml.find(needle, p)) != std::string::npos) {
+        if (p == 0 || std::isspace(static_cast<unsigned char>(xml[p - 1]))) {
+            p += needle.size();
+            const size_t e = xml.find('"', p);
+            if (e == std::string::npos) return false;
+            xml.replace(p, e - p, value);
+            return true;
+        }
+        p += 1;
+    }
+    return false;
 }
 
 } // namespace

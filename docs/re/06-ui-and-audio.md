@@ -111,19 +111,35 @@ The original uses BASS. The event mapping recovered from the binary is:
 
 | Sound | Trigger | Address |
 | --- | --- | --- |
-| `plop.ogg` | New balls dropped | `0x004aa360` |
-| `plop_away.ogg` | Ball dissolved | `0x004a2a7c` |
-| `combo.ogg` | Combo counter ≥ 2 | `0x004a2a7c` |
-| `explode.ogg` | Dynamite | `0x004a2a7c` |
-| `fan.ogg` | Propeller | `0x00419f90` |
-| `hourglass.ogg` | Hourglass | `0x00419e44` |
-| `splash.ogg` | Paint bucket | `0x004188f0` |
-| `error.ogg` | Invalid move | `0x0049e2d6` |
-| `timeout.ogg` | Time expired | `0x004a1238` |
+| `plop.ogg` | New balls dropped | `0x004aa360` (`TFivepGame__InjectBalls`) |
+| `plop_away.ogg` | Ball dissolved (when batch has no dynamite) | `0x004a2a7c` (`TFivepGame__ResolveDissolveAndScore`) |
+| `combo.ogg` | Combo counter ≥ 2 (in addition to `plop_away`/`explode`) | `0x004a2a7c` (`TFivepGame__ResolveDissolveAndScore`) |
+| `explode.ogg` | Dynamite dissolved (instead of `plop_away.ogg`) | `0x004a2a7c` (`TFivepGame__ResolveDissolveAndScore`) |
+| `fan.ogg` | Propeller blows a ball | `0x00419f90` (`TPropellerJoker__ProcessAction`) |
+| `hourglass.ogg` | Hourglass dissolved | `0x00419e44` (`THourGlassJoker__Dissolve`) |
+| `splash.ogg` | Paint bucket dissolved | `0x004188f0` (`TPaintBucketJoker__Dissolve`) |
+| `error.ogg` | Invalid move | `0x0049e2d0` (`TFivepGame__DragMove`), `0x0049e754` (`TFivepGame__ClickMove`) |
+| `timeout.ogg` | Countdown tick each second while `timeLeft < 11` | `0x004a1238` (`TFivepGame__OnTimerTick`) |
 
-The port maps the same events to the same files. `TFivepGame__ShowScore`
-(`0x004a2a7c`) is also where the combo sound is chosen: it plays `combo.ogg`
-when the combo counter is greater than 1.
+`TFivepGame__ResolveDissolveAndScore` (`0x004a2a7c`) checks
+`TFivepStatisticsContainer__HasDynamite` (`0x004c3570`) so `explode.ogg` and
+`plop_away.ogg` are **mutually exclusive per clear pass**; when `combo > 1` it
+additionally plays `combo.ogg` (and offers hint `0x1a` at `combo == 2`). It
+also creates the floating score popup showing `(deltaScore / combo)`, plus
+`"x<combo>"` appended when `combo > 1` (drawn with `combofont`), and triggers
+`TPersonalLetter` when `score >= 600` (`TFivepGame__GetIntSetting(0x10)`).
+
+`TFivepGame__OnTimerTick` (`0x004a1238`) runs at 1 Hz: in time mode it plays
+`timeout.ogg` on every tick while `timeLeft < 11` (`10..1` seconds remaining),
+and when idle (no ball selected and board non-empty) at `rand() % 3 == 0` it
+picks a random occupied ball via `0x005182f8` and, if `IsColored()` (`+0x38`),
+triggers a `particle` glint (`ballsfx1offsetx/y`).
+
+`TFivepStatistics__PopulateStatisticsForm` (`0x004eafc8`) populates the
+`TFivepStatisticsForm` labels and `TChart` series, formatting combo chart X
+labels as `"<n> x"` (`0x0069f4d5` `" x"`). `TFivepStatistics__EndMove`
+(`0x004c0340`) records `comboHist[combo]` only when a non-clearing move ends a
+`combo > 1` streak (`comboClearedThisMove == 0 && 1 < combo`).
 
 Measured source peaks are `plop` 0.299, `plop_away` 0.295, `combo` 0.573,
 `explode` 0.631, `fan` 0.740, `hourglass` 0.820, `splash` 0.793, `error`

@@ -28,7 +28,7 @@ fi
 
 DATA_DIR="${ARCADELINES_DATA:-assets/original}"
 if [ ! -d "$DATA_DIR" ]; then
-  for candidate in "../game_install/Arcade Lines" "game_install/Arcade Lines"; do
+  for candidate in "../game_install/Arcade Lines" "game_install/Arcade Lines" "$HOME/opt/arcade/game"; do
     if [ -d "$candidate" ]; then
       DATA_DIR="$candidate"
       break

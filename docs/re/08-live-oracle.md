@@ -106,9 +106,11 @@ overshoot and fades it out when the streak ends.
 
 ## Score popup
 
-When a move clears a structure, the original shows the points gained as a
-blue/white bitmap number over the **destination cell** (the ball that completed
-the line).  It stays for about 0.75 s and fades.  The port now stores a
+When a move clears a structure, `TFivepGame__ResolveDissolveAndScore`
+(`0x004a2a7c`) shows the points gained as a blue/white bitmap number over the
+**destination cell** (the ball that completed the line).  It formats
+`(deltaScore / combo)` and appends `"x<combo>"` (using `combofont`) when
+`combo > 1`, staying for about 0.75 s and fading.  The port now stores a
 `ScorePopup` at the move destination and draws it with the same outlined font.
 
 ## Preview column
@@ -255,7 +257,7 @@ Captured at 30 fps with the XWD recorder
 | Normal dissolve | ≈0.65–0.70 s | Ball shrinks while the `glitzern2` sparkle plays. |
 | Sparkle | ≈0.6 s | `.als` `set3_sfx0part1/part2`: 12 steps, scale 0.231→1.0→0.231, rotation 0→83→166°, additive. |
 | Score popup | ≈0.75–0.80 s | Blue/white number over the destination cell. |
-| Fan blow | slides to line end | `TPropellerJoker__Dissolve` picks the first ball in a direction and `TBall__BlowToField` sends it to the farthest empty cell. |
+| Fan blow | slides to line end | `TPropellerJoker__ProcessAction` (`0x00419f90`, `+0x50`) runs per turn via `TFivepGame__ProcessPropellers` (`0x004a3b24`) in `TFivepGame__StepTurnState` (`0x0049d948`) states 6 & 7, calling `TBall__BlowToField` (`0x00419acc`). |
 | Dynamite | 14-frame fireball | `set3_explosion0..13`; normal clears do **not** use these frames. ~0.64 s at the 45.6 ms step. |
 
 The port now draws a shrinking ball plus two additive sparkle phases for normal
@@ -289,60 +291,44 @@ step; a direct oracle capture of those two specials is still desirable.
   `Evaluate Arcade Lines` button.
 * Only the first game is playable.  `Game > New Game` immediately reaches a
   real `Game Over` dialog.  Restart the process for another scenario.
-* `Trial has expired!` is referenced at `0x006afa9b` and shown from
-  `TFivepGame__CheckTrialAndStart` (`0x00505730`).  That function calls
-  `Trial__IsValid` (`0x004aecc0`, via thunk `0x00430504`).  Patching
-  `Trial__IsValid` to `mov eax,1; ret` did not unlock the build.
+* Registration submit UI lives in `TRegistrationForm__OnSubmitClick` (`0x00505730`);
+  integer setting/trial queries go through `TFivepGame__GetIntSetting`
+  (`0x00430504`) and `TSettings__GetIntValue` (`0x004aecc0`).
 * `About Arcade Lines` did not open in the evaluation build.
 
-## Ghidra names applied during this recon
+## Ghidra symbol database and reconciliation
 
-The following names were written into the analysis session and match the
-original 1.81 image base `0x00400000`:
+The initial recon applied 35 names in an ephemeral session.  All verified
+symbols are now persisted in [symbols.json](symbols.json) (**111** functions
+and **14** vtable labels) and applied by
+[`tools/ApplyArcadeLinesSymbols.java`](../../tools/ApplyArcadeLinesSymbols.java)
+to the Ghidra 12.1.4 project at `/home/archvm/workspace/arcadelines.gpr` +
+`/home/archvm/workspace/arcadelines.rep` (image base `0x00400000`, from
+`Arcade Lines.original.exe`).  See [README.md](README.md) for the complete
+111-function and 14-vtable catalogue.
 
-| Address | Name |
-| --- | --- |
-| `0x00423594` | `TAbstractBoardField__AddNeighbourMoveDistance` |
-| `0x00425234` | `TBoard__ResetDirection` |
-| `0x00425254` | `TBoard__NextDirection` |
-| `0x00425b00` | `TBoard__GetNeighbourBall` |
-| `0x004188f0` | `TPaintBucketJoker__Dissolve` |
-| `0x00419720` | `TDynamiteBarJoker__Dissolve` |
-| `0x0041979c` | `TPaintBucketJoker__SetState` |
-| `0x00419acc` | `TBall__BlowToField` |
-| `0x00419e44` | `THourGlassJoker__Dissolve` |
-| `0x00419f90` | `TPropellerJoker__Dissolve` |
-| `0x00430504` | `Trial__IsValidThunk` |
-| `0x004aecc0` | `Trial__IsValid` |
-| `0x004bdcdc` | `TBallFactory__AddAvailableBall` |
-| `0x004be7c0` | `TBallFactory__CreateNewBall` |
-| `0x004c0340` | `TFivepStatistics__EndMove` |
-| `0x004c03f8` | `TFivepStatistics__ResetCombo` |
-| `0x004c06a4` | `TFivepStatistics__Reset` |
-| `0x004c1c44` | `TDissolvedStructure__GetMaxMultiplier` |
-| `0x004c1f60` | `TDissolvedStructure__GetMostFrequentColor` |
-| `0x004c2664` | `TFivepStatistics__AddDissolvedStructure` |
-| `0x004e4188` | `TFivepLevel__AdvanceSpawnSchedule` |
-| `0x004e4200` | `TFivepLevel__ResetSpawnSchedule` |
-| `0x004e4314` | `TFivepLevel__GetMinimumRowSize` |
-| `0x004e4324` | `TFivepLevel__IsTimeBased` |
-| `0x004e436c` | `TFivepLevel__AddTime` |
-| `0x004e7334` | `TFivepLevel__Constructor` |
-| `0x004e77c4` | `TFivepLevel__InitializeBallFactory` |
-| `0x004e8268` | `TFivepLevel__RandomBallColor` |
-| `0x004eab54` | `TFivepStatistics__UpdateScore` |
-| `0x00505730` | `TFivepGame__CheckTrialAndStart` |
-| `0x00517224` | `TAbstractBoard__Flood` |
-| `0x00517278` | `TAbstractBoard__RecursiveFlood` |
-| `0x0051731c` | `TAbstractBoard__SearchAndDissolveRow` |
-| `0x00517ed8` | `TAbstractBoard__DissolveAndCollectBall` |
-| `0x005181d8` | `TAbstractBoard__ExplodeColor` |
+Note on REA snapshots: REA 6.8.0 cannot emit an annotated `.snapshot` on
+`close_binary` because `annotate_native_function` invalidates immutable
+`.snapshot` export (`evidence_integrity_mismatch`), and `0x00417fa4` falls
+through to `0x00417fb0` in `TAbstractJoker` vtable `+0x44`.  The persisted
+Ghidra project `/home/archvm/workspace/arcadelines.rep` holds all 111 functions
+and 14 vtable labels.
 
-**Correction:** the earlier table labelled `0x004a2a7c` as
-`TFivepGame__ShowScore`.  Its decompilation calls
-`TAbstractBoard__Flood`, `TAbstractBoard__SearchAndDissolveRow`, and the
-singleton/statistics paths; it is not a pure score-drawing function.  Do not
-reuse that name without confirming the drawing path.
+Key corrections and additions relative to the earlier 35-function interim table:
+
+| Address | Name | Notes |
+| --- | --- | --- |
+| `0x00419f90` | `TPropellerJoker__ProcessAction` | Formerly mislabelled `TPropellerJoker__Dissolve`; lives at vtable `+0x50` (not `+0x48` `TBall__DissolveNoop` `0x0041bef0`) |
+| `0x004a3b24` | `TFivepGame__ProcessPropellers` | Per-turn board scan calling `+0x50`, yielding per slide |
+| `0x0049d948` | `TFivepGame__StepTurnState` | Turn state machine states `0..8`; invokes `0x004a3b24` in states `6` & `7` |
+| `0x004a2a7c` | `TFivepGame__ResolveDissolveAndScore` | Formerly mislabelled `TFivepGame__ShowScore`; dissolves rows, plays `explode.ogg` OR `plop_away.ogg`, `combo.ogg`, `600`pt `TPersonalLetter`, `(delta/combo)x<combo>` popup |
+| `0x004a1238` | `TFivepGame__OnTimerTick` | 1 Hz tick: `timeout.ogg` while `timeLeft < 11`, idle random colored ball `particle` glint at `rand() % 3 == 0` |
+| `0x00425234` | `TAbstractBoardField__NextAxis` | Formerly mislabelled `TBoard__ResetDirection`; steps `0 -> 4 -> 1 -> 5 -> -1` |
+| `0x00425254` | `TAbstractBoardField__NextDirection` | Formerly mislabelled `TBoard__NextDirection` at `0x00425234`; steps `0..3` |
+| `0x0041b440` | `TBall__GetMaxInstancesOnBoard` | Returns `10000` (vtable `+0x54`) |
+| `0x004df624` | `TPropellerJoker__GetMaxInstancesOnBoard` | Returns `2` (vtable `+0x54`) |
+| `0x00519680` | `TAbstractBoard__CountMatchingInstances` | Counts board balls matching template class name for spawn cap |
+| `0x004eafc8` | `TFivepStatistics__PopulateStatisticsForm` | Formats combo chart X labels as `"<n> x"` (`0x0069f4d5`) |
 
 ## Definitive implementation order
 

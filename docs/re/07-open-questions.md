@@ -5,38 +5,38 @@ names the evidence needed and the place in the port that would change.
 
 ## High priority
 
-### Fan trigger
+### Fan trigger (resolved)
 
-`TPropellerJoker::Dissolve` (`0x00419f90`) scans N/S/NE/SW/E/W/SE/NW, finds
-the first ball with empty space beyond it, and starts a `TMovingMotor` through
-`FUN_00419acc` → `FUN_004899d4` (the `pushmotor` instance).  The motor uses the
-same constant-speed ramp as a normal ball move, so the port uses the measured
-0.10 s/cell and linear interpolation.  The effect lives at vtable `+0x50`, not
-the generic dissolve slot `+0x48`; the exact callback that invokes `+0x50`
-(animation frame vs board dispatch) is still not traced, but the visible
-behaviour and timing now match.
+`TPropellerJoker__ProcessAction` (`0x00419f90`) lives at vtable `+0x50` on
+`TPropellerJoker` (`0x00697df4`); its `+0x48` (`Dissolve`) slot is
+`TBall__DissolveNoop` (`0x0041bef0`).  Rather than firing on row dissolve,
+`TFivepGame__StepTurnState` (`0x0049d948`) invokes
+`TFivepGame__ProcessPropellers` (`0x004a3b24`) **on every turn** in states `6`
+(post-spawn) and `7` (post-move).
 
-**Next step:** set a breakpoint on `0x00419f90` in the original and dissolve a
-fan; inspect the call stack.  A live capture is currently blocked by the level
-staging problem documented in
-[08 — Live oracle](08-live-oracle.md#oracle-harness-level-cache-and-special-piece-staging):
-the built-in factory ignores the XML probability fields, and the auto-start
-board is a demo, so the special has to come from the preview queue.
+`ProcessPropellers` iterates board cells via `0x00518464`, calls `+0x50` on
+each ball, and yields (`return 1`) per blown ball so the `TMovingMotor`
+(`"pushmotor"`) slide finishes before continuing; when all cells finish, states
+`6` and `7` re-check lines via `TFivepGame__ResolveDissolveAndScore`
+(`0x004a2a7c`).  Inside `0x00419f90`, `TAbstractBoardField__NextAxis` (`0x00425234` →
+`0x00425ff4` `0 -> 4 -> 1 -> 5 -> -1`) scans orthogonal axes (`N/S` then
+`W/E`) and never checks diagonals.  On the board,
+`TPropellerJoker__GetMaxInstancesOnBoard` (`0x004df624`, `+0x54`) caps fans at
+`2` via `TBallFactory__CreateNewBall` (`0x004be7c0`).
 
-### Dynamite row balls
+*Port status (resolved):* `src/game.cpp` now implements the per-turn orthogonal
+`ProcessPropellers` pass across `PostMovePropellers` and `PostSpawnPropellers`.
 
-`TDynamiteJoker::Dissolve` (`0x00419720`) calls
-`TAbstractBoard::SetStatusForCertainBallColor` (`0x005181d8`) with the row's
-most-frequent colour and state `6`.  The function marks **every** ball of that
-colour, including the row's own balls.  State `6` is the fireball state, so the
-row balls explode rather than shrink.  The port now collects the marked cells
-before removing the structure, explodes the structure cells that match, and
-shrinks only the dynamite itself.  The `--rules-test` case checks six
-explosions for a four-red-plus-dynamite row with two extra red balls.
+### Dynamite row balls (resolved)
 
-**Open:** whether the original also adds the normal shrink effect to the row
-balls after the fireball (two overlapping animations).  The board update order
-suggests the fireball wins; a live capture would confirm it.
+`TDynamiteBarJoker__Dissolve` (`0x00419720`) calls
+`TAbstractBoard__ExplodeColor` (`0x005181d8`) with the row's
+most-frequent colour and state `6`.  Because `TAbstractBoard__SearchAndDissolveRow`
+(`0x0051731c` @ `0x00517a31`) already set the dissolved row's balls to state `2`
+(shrink dissolve) and `ExplodeColor` (`0x005182c5`) checks `ball->state == 0`,
+only non-row matching regular and two-colour balls explode while row balls
+shrink-dissolve.  The port matches this and verifies 2 explosions + 5 dissolves
+in `--rules-test`.
 
 ### Combo persistence (resolved)
 
@@ -60,9 +60,12 @@ comboTable[min(combocounter, 7)]  // only when combocounter > 1
 ```
 
 The tables have at least 10 and 8 entries; the caps are index 9 and 7.  The
-port uses the same caps.  The only remaining question is the exact reset point
-of `[statistics + 0x1e4]`; the port resets the streak when a move produces no
-row, which matches the observed behaviour.
+port uses the same caps.  The streak reset and combo histogram recording are
+also now verified in `TFivepStatistics__EndMove` (`0x004c0340`) and
+`TFivepStatistics__RecordRowLengths` (`0x004c0bd4`): `RecordRowLengths` sets
+`comboClearedThisMove = 1` (`+0x1ec`), and `EndMove` records `comboHist[combo]`
+only when a non-clearing move ends a `combo > 1` streak
+(`comboClearedThisMove == 0 && 1 < combo`), then resets `combo` (`+0x1e4`) to `0`.
 
 ### Time bonus indexing
 
@@ -100,7 +103,7 @@ The initial seed still comes from the clock, matching the original; a fixed
 ### Paint-bucket colour and two-colour repaint (resolved)
 
 `TFivepLevel__RandomBallColor` returns `random() % (regularColors - 1)`. The
-port uses that. `TPaintBucketJoker__SetState` (`0x0041979c`) writes only the
+port uses that. `TPaintBucketJoker__RepaintNeighbors` (`0x0041979c`) writes only the
 first colour of a two-colour ball (`+0x1e8`), leaving the second (`+0x1f0`).
 The port does the same.  The original has no separate handling for the case
 where the new first colour equals the second; it keeps drawing the fixed
@@ -164,7 +167,11 @@ so the score/name-entry path remains unverified.
 The original stores local highscores and detailed statistics in a binary
 format. The port's statistics screen now reproduces the general tab's fields
 (highest-scoring move, longest row, biggest combo, averages, totals) from
-in-memory counters, including undo and resume. The highscores screen now
+in-memory counters, including undo and resume.  In the original binary,
+`TFivepStatistics__EndMove` (`0x004c0340`) increments `comboHist[combo]` only
+when a non-clearing move ends a `combo > 1` streak (`comboClearedThisMove == 0
+&& 1 < combo`), and `TFivepStatistics__PopulateStatisticsForm` (`0x004eafc8`)
+formats the combo chart X labels as `"<n> x"` (`0x0069f4d5`). The highscores screen now
 reproduces the `THighScoreForm` two-pane layout with local name/date/points
 rows, difficulty radios, and the month/all-time filter. Scores are stored as
 `mode, score, name, date` in a tab-separated text file; the old `mode score`

@@ -116,15 +116,20 @@ def drag(src, dst, e) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=Path, default=Path("/tmp/oracle-special"))
+    ap.add_argument("--origin", default="163,177",
+                    help="canvas origin in the root screenshot")
     ap.add_argument("--seconds", type=float, default=5.0)
+    ap.add_argument("--atlas", type=Path,
+                    default=Path(__file__).resolve().parents[2] / "assets" / "original" /
+                            "resources" / "bluestar_set3_balls.tga")
     args = ap.parse_args()
 
+    ra.ORIGIN = tuple(int(v) for v in args.origin.split(","))
     e = ra.env()
     # Do not raise/focus here: the original scans the board when the game
     # resumes from an inactive window, which would consume the propeller
     # before the move.  The caller leaves the game focused.
-    grid = detect_board(shot_canvas(e), load_sprites(Path(
-        "assets/original/resources/bluestar_set3_balls.tga")))
+    grid = detect_board(shot_canvas(e), load_sprites(args.atlas))
     rows = ["".join((grid[r][c] or ".")[:2].ljust(2) for c in range(9)) for r in range(9)]
     print("\n".join(rows))
     move = find_move(grid)

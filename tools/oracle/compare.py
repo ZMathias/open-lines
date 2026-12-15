@@ -54,8 +54,6 @@ def main() -> int:
                          f"vs port {port.shape[1]}x{port.shape[0]}")
     score, (dx, dy) = best_shift(orig, port)
     a = orig[dy:dy + port.shape[0], dx:dx + port.shape[1]] if dy >= 0 and dx >= 0 else orig
-    # For negative shifts just fall back to zero shift; the reported score still
-    # tells the caller whether the layouts line up.
     if a.shape != port.shape:
         a = orig[:port.shape[0], :port.shape[1]]
         dx = dy = 0

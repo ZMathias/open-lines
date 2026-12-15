@@ -59,10 +59,10 @@ search and deduplicates the identical structures reported by each anchor.
 | `TAbstractBoard::DissolveAndCollectBall` (`0x00517ed8`) | anchor walk in `Game::collectDissolvedStructures` |
 | `TColoredBall::FitsTogetherWith` (`0x00417df4`) | `fitsAnchor` + `Piece::matches` |
 | `TDissolvedStructure::GetMostFrequentColor` (`0x004c1f60`) | `Game::getMostFrequentColor` |
-| `TAbstractBoard::SetStatusForCertainBallColor` (`0x005181d8`) | dynamite loop in `Game::searchAndDissolveRows` |
+| `TAbstractBoard__ExplodeColor` (`0x005181d8`) | dynamite loop in `Game::searchAndDissolveRows` |
 | `TPaintBucketJoker::SetState` (`0x0041979c`) | `Game::paintBucketSetState` |
 | `TPaintBucketJoker::Dissolve` (`0x004188f0`) | `Game::searchAndDissolveRows` (bucket chain) |
-| `TPropellerJoker::Dissolve` (`0x00419f90`) | `Game::propellerDissolve` |
+| `TPropellerJoker__ProcessAction` (`0x00419f90`, `+0x50`), `TFivepGame__ProcessPropellers` (`0x004a3b24`) | `Game::propellerDissolve` (port currently fires on dissolve rather than per turn) |
 | `TFivepLevel::RandomBallColor` (`0x004e8268`) | `Game::randomBallColor` |
 
 ## Regular ball
@@ -111,22 +111,25 @@ return 3, 6, or 9. Therefore:
 1. `TDissolvedStructure::GetMostFrequentColor` (`0x004c1f60`) counts both
    colours of every coloured ball in the dissolved row and returns the most
    frequent colour (first maximum).
-2. `TDynamiteJoker::Dissolve` (`0x00419720`) calls
-   `TAbstractBoard::SetStatusForCertainBallColor` (`0x005181d8`) with that
+2. `TDynamiteBarJoker__Dissolve` (`0x00419720`) calls
+   `TAbstractBoard__ExplodeColor` (`0x005181d8`) with that
    colour and state `6`. The function walks the whole board and calls
    `TColoredBall::SetState(6)` on every ball whose first or second colour
    equals the colour. State `6` is the fireball state.
-3. The marked balls are removed by the board update and play the 14-frame
-   explosion. This includes the **balls of the row itself**: the four red row
-   balls in a red row with dynamite are marked and explode instead of using
-   the normal shrink dissolve.
+3. `TAbstractBoard__SearchAndDissolveRow` (`0x0051731c` @ `0x00517a31`) sets the
+   dissolved row balls to shrink-dissolve state `2` **before** calling `+0x48`
+   (`TDynamiteBarJoker__Dissolve`).  Inside `TAbstractBoard__ExplodeColor`
+   (`0x005181d8` @ `0x005182c5`), only balls in idle state `0` are promoted to
+   state `6` (fireball explosion).  Therefore the **row balls shrink-dissolve**,
+   while every other matching regular or two-colour ball on the board explodes
+   with the 14-frame explosion!
 4. The exploded balls do **not** score. Only the original row scores.
 
 Two-colour balls containing the colour are removed too. Jokers and other
 specials are not removed unless they were in the original row.
 
-The port collects the marked cells before removing the structure, explodes
-the structure cells that match, and shrinks only the dynamite itself.
+The port removes and shrink-dissolves the row cells first, then explodes all
+remaining regular and matching two-colour balls on the board.
 
 ## Paint bucket
 
@@ -134,7 +137,7 @@ the structure cells that match, and shrinks only the dynamite itself.
 
 1. `TFivepLevel::RandomBallColor` (`0x004e8268`) returns
    `random() % (regularColors - 1)`. The last regular colour is excluded.
-2. `TPaintBucketJoker::SetState` (`0x0041979c`) repaints every coloured ball
+2. `TPaintBucketJoker__RepaintNeighbors` (`0x0041979c`) repaints every coloured ball
    within **Chebyshev distance 2** of the bucket. The initial recursion depth
    is 1; the function repaints the neighbours and recurses once more, so the
    covered area is the full 5×5 square around the bucket.
@@ -150,36 +153,59 @@ cluster, complete a row, dissolve it, and the next scan may complete another.
 
 ## Propeller / fan
 
-`TPropellerJoker` (`vtable 0x00697df4`). A wildcard. The effect is
-`TPropellerJoker__Dissolve` (`0x00419f90`):
+`TPropellerJoker` (`vtable 0x00697df4`). A wildcard, immovable
+(`TPropellerJoker__IsMovable` `0x004df61c`, vtable `+0x24`, returns `0`), and
+capped at **2 instances on the board** (`TPropellerJoker__GetMaxInstancesOnBoard`
+`0x004df624`, vtable `+0x54`).
+
+Crucially, `TPropellerJoker`'s `+0x48` (`Dissolve`) slot is `TBall__DissolveNoop`
+(`0x0041bef0`): **dissolving a fan as part of a 5-ball line has no blow effect**.
+Instead, its active effect lives at **vtable `+0x50`**:
+`TPropellerJoker__ProcessAction` (`0x00419f90`) using `TAbstractBoardField__NextAxis`
+and `fan.ogg`.
+
+`TFivepGame__StepTurnState` (`0x0049d948`) calls `TFivepGame__ProcessPropellers`
+(`0x004a3b24`) **on every turn** in **states 6 (post-spawn) and 7 (post-move)**:
 
 ```text
-for direction in N, S, NE, SW, E, W, SE, NW:
-    find the first non-empty cell in that direction
-    if none: continue
-    continue past that ball through empty cells
-    remember the farthest empty cell
-    if there is no empty cell beyond the ball: continue
-    move the ball to that farthest empty cell
-    dissolve the fan
-    play fan.ogg
-    return
+TFivepGame__ProcessPropellers():
+    iterate board cells via TAbstractBoard__GetNextBallHandle (0x00518464)
+    call ball->vtable[+0x50]()
+    if it returned 1 (a ball was blown):
+        yield (return 1) so the slide animation completes before resuming
+    when all cells return 0:
+        states 6 & 7 loop over moved/affected handles and call
+        TFivepGame__ResolveDissolveAndScore (0x004a2a7c) to clear any new lines
 ```
 
-So a fan blows one ball outward, in the first direction that has room. The
-ball slides to the end of the empty run. The fan itself is consumed.
+Inside `TPropellerJoker__ProcessAction` (`0x00419f90`):
 
-**Ordering matters:** `TAbstractBoard__SearchAndDissolveRow` calls every
-ball's `+0x48` (the special dissolve) **before** it removes the structure.
-The fan therefore sees its own row still on the board. If the nearest ball in
-the chosen direction is part of that row, it is blown first and the row is
-removed afterwards. The port now fires the fan before clearing the structure;
-the earlier order cleared the row first, so the fan usually had nothing left
-to blow.
+```text
+dir = TAbstractBoardField__NextDirection(-1)   // 0 (North)
+while dir != -1:
+    check dir, then (dir + 4) & 7:
+        find the first non-empty cell in that direction
+        if found, continue past that ball through empty cells to the farthest empty cell
+        if there is at least one empty cell beyond the ball:
+            TBall__BlowToField(ball, farthestEmpty)   // TMovingMotor "pushmotor"
+            set propeller state to 7 (consumed/dissolving via 0x004118f8)
+            play fan.ogg
+            return 1
+    dir = TAbstractBoardField__NextAxis(dir)   // 0 -> 4 -> 1 -> 5 -> -1
+return 0
+```
 
-The port scans the same eight board directions (N, S, NE, SW, E, W, SE, NW) —
-the four lines through the fan, each checked in both directions — and stops
-after the first successful blow.
+Because `TAbstractBoardField_TSquareState__NextAxis` (`0x00425ff4`) steps `-1 -> 0 -> 4 -> 1 -> 5 -> -1`
+and board wiring (`0x004bd5dc`) assigns `0=N, 4=S, 1=W, 5=E` (with diagonals at
+`2=NW, 3=SW, 6=SE, 7=NE`), `TPropellerJoker__ProcessAction` only checks
+orthogonal directions (`N/S` then `W/E`) and never visits diagonals.
+
+When a fan blows a ball, it slides to the end of the empty run, the fan itself
+is consumed (state `7`), and any 5-ball line created by the slide is immediately
+scored and dissolved when `ProcessPropellers` finishes (`0x0049d948` states 6 & 7).
+
+The port models this per-turn `ProcessPropellers` / orthogonal `NextAxis` loop in
+`src/game.cpp` (`PostMovePropellers` and `PostSpawnPropellers`).
 
 ## Hourglass
 
@@ -200,17 +226,18 @@ dead content in 1.81 and the port does not spawn it.
 The row dissolver calls slot `+0x48` on every ball in the dissolved structure.
 The implementations are:
 
-| Ball | `+0x48` |
-| --- | --- |
-| regular / two-colour / joker / multiplicator / fan / magnet | no-op (`0x0041bef0`) |
-| paint bucket | `0x004188f0` |
-| dynamite | `0x00419720` |
-| hourglass | `0x00419e44` |
+| Ball | `+0x48` (`Dissolve`) | `+0x50` (`ProcessAction`) |
+| --- | --- | --- |
+| regular / two-colour / joker / multiplicator | `TBall__DissolveNoop` (`0x0041bef0`) | `TBall__ProcessActionNoop` (`0x0041bf00`) |
+| paint bucket | `TPaintBucketJoker__Dissolve` (`0x004188f0`) | `TBall__ProcessActionNoop` (`0x0041bf00`) |
+| dynamite | `TDynamiteBarJoker__Dissolve` (`0x00419720`) | `TBall__ProcessActionNoop` (`0x0041bf00`) |
+| hourglass | `THourGlassJoker__Dissolve` (`0x00419e44`) | `TBall__ProcessActionNoop` (`0x0041bf00`) |
+| propeller / fan | `TBall__DissolveNoop` (`0x0041bef0`) | `TPropellerJoker__ProcessAction` (`0x00419f90`) |
+| magnet | `TBall__DissolveNoop` (`0x0041bef0`) | `TMagnetJoker__ProcessAction` (`0x00419e3c`, returns 0) |
 
-The fan's effect lives at slot `+0x50` (`0x00419f90`). The dissolve loop only
-calls `+0x48`, so the fan is triggered by its own animation/blitter path rather
-than by the generic loop. The port triggers it when the fan is dissolved,
-which reproduces the visible behaviour.
+The row dissolver (`0x0051731c`) only calls `+0x48`; the fan's `+0x50` action is
+dispatched separately on every turn by `TFivepGame__ProcessPropellers`
+(`0x004a3b24`) inside `TFivepGame__StepTurnState` (`0x0049d948`) states 6 and 7.
 
 ## Animations (`.als` + binary)
 
