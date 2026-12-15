@@ -1,4 +1,4 @@
-# 02 — Board, movement, and pathfinding
+# 02 - Board, movement, and pathfinding
 
 ## The short version
 

@@ -1,4 +1,4 @@
-# Arcade Lines 1.81 — Reverse-Engineering Notebook
+# Arcade Lines 1.81 - Reverse-Engineering Notebook
 
 This directory is the open-source companion to the port. It records what the
 original Windows binary actually does, with addresses, class names, and the

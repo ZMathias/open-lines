@@ -8,95 +8,88 @@ namespace {
 constexpr float kCloudPopDuration = 0.456f;
 constexpr int kDragHintThreshold = 15;
 
-// Strings transcribed from original languages.rc (#1027..#1046) with CRLF
-// normalized and trial-only "full version" gating notices removed.
+// Clear, player-friendly hints for combos, controls, and special pieces.
 constexpr std::array<HintContent, static_cast<size_t>(HintId::Count)> kHintTable = {{
     {
         HintId::Combo,
-        "Well done!",
-        "You have just scored a combo by building 2 rows with 2 or fewer moves. "
-        "This is why your score for the last move was doubled. Build another row "
-        "with your next move to get the score for this row tripled!",
+        "Combo Bonus!",
+        "You cleared lines on two moves in a row, so your points were doubled (2x).\n\n"
+        "Clear another line on your very next move to hit 3x! The bonus keeps "
+        "growing as long as every move clears a line.",
         "combo"
     },
     {
         HintId::DragMove,
-        "Did you know?",
-        "There are two ways to move game pieces: You can either click once on "
-        "the piece itself and then again on the destination field (this is what "
-        "you are currently doing). Or you can press the mouse button on the "
-        "piece, keep it pressed and drag it to its destination.\n\n"
-        "If you haven't done so already, you should give it a try. Many people "
-        "find the second way to be much easier.",
+        "Tip: Drag to Move",
+        "You can move balls in two ways: click a ball and then click an empty square, "
+        "or simply click and drag it right where you want it to go.\n\n"
+        "Give dragging a try if you want faster moves.",
         "questionsign"
     },
     {
         HintId::InvalidMove,
-        "Invalid Move...",
-        "The move you just attempted is not possible. Game pieces can be moved "
-        "for unlimited distances vertically and horizontally, but not diagonally, "
-        "and there must be a free path from their origin to their destination.",
+        "Blocked Path",
+        "That ball cannot reach that square. Balls can only roll up, down, left, "
+        "or right through empty squares, never diagonally or through other balls.\n\n"
+        "Look for an open lane around the other pieces.",
         "nopath"
     },
     {
         HintId::TwoColor,
-        "Multi-Colored Pieces",
-        "These game pieces fit in every row which contains one of their two "
-        "colors, e.g. the green and yellow colored stone will fit in green rows "
-        "as well as in yellow rows. These game pieces count towards your score "
-        "just as normal pieces would.",
+        "Two-Color Ball",
+        "A Two-Color ball counts as either of its two colors. For example, a green "
+        "and yellow ball works in a green line or a yellow line.\n\n"
+        "It scores the exact same points as a normal ball.",
         "twocolor"
     },
     {
         HintId::Joker,
-        "Joker",
-        "The joker fits into every row just as if it had the same color as the "
-        "other pieces in the row. It counts to your score just as normal pieces "
-        "would. You cannot build a row of jokers only.",
+        "Joker Ball",
+        "The Joker is a wildcard that fits into any color line.\n\n"
+        "Note: A line must have at least one normal or Two-Color ball. A line made "
+        "only of wildcards will not clear.",
         "joker"
     },
     {
         HintId::PaintBucket,
         "Paint Bucket",
-        "Dissolving a row which contains a paint bucket will give all adjacent "
-        "game pieces the same randomly chosen color. Usually this is a great "
-        "tool for scoring lots of combos.",
+        "Clearing a Paint Bucket in a line splashes all nearby balls in a 5x5 square "
+        "with one random color.\n\n"
+        "This often finishes new lines right away and starts big combo chains.",
         "bucket"
     },
     {
         HintId::Dynamite,
-        "Dynamite Bar",
-        "Just like the Joker, the Dynamite Bar can be used as any color to "
-        "build a row. However, when it is dissolved, it blows up all balls on "
-        "the board that have the same color as the last dissolved row! You only "
-        "get the score for the row you dissolved, but the dynamite bar is still "
-        "great when the board gets stuffed.",
+        "Dynamite Stick",
+        "Dynamite works as any color like a Joker. When cleared, it blows up every "
+        "other ball on the board that matches the line's main color!\n\n"
+        "You only score for the cleared line itself, but Dynamite is a huge help "
+        "when the board gets crowded.",
         "dynamite"
     },
     {
         HintId::Multiplier,
-        "Multipliers",
-        "Dissolving Multipliers will multiply the score for this move by the "
-        "factor displayed. For example, if you remove a line with 5 game pieces "
-        "and one of them is a '6x'-Multiplier you will score 6x3=18 points! "
-        "Don't waste more than one Multiplier for one row though - it will not "
-        "increase your score any further.",
+        "Score Multipliers",
+        "Clearing a line with a Multiplier boosts that line's points by 3x, 6x, or 9x. "
+        "For example, a 5-ball line (3 pts) with a 6x piece scores 18 points!\n\n"
+        "Two Multipliers in the same line do not stack: only the biggest one counts.",
         "multi"
     },
     {
         HintId::Propeller,
         "Fan",
-        "The fan is the only game piece that cannot be moved. You can combine it "
-        "with any other color, but beware: since the fan will blow other balls "
-        "away, it is not easy to get rid of.",
+        "The Fan cannot be moved by hand, though you can still clear it with any color "
+        "like a Joker.\n\n"
+        "At the end of a turn, a Fan blows the nearest ball in a straight open line "
+        "(up, down, left, or right) as far as it can go, then vanishes. Clear Fans "
+        "early so they do not scatter your setup.",
         "fan"
     },
     {
         HintId::Hourglass,
         "Hourglass",
-        "The Hourglass occurs in the time-based mode only. It behaves exactly "
-        "like a regular joker except that it extends your time by 15 seconds "
-        "when being dissolved.",
+        "The Hourglass only appears in Time Based mode. It works just like a Joker "
+        "and adds +15 extra seconds to your timer when cleared.",
         "hourglass"
     },
 }};

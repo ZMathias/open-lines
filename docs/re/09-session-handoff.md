@@ -1,4 +1,4 @@
-# 09 — Session handoff (live oracle recon)
+# 09 - Session handoff (live oracle recon)
 
 This is the recovery document for the recon session that ran the original
 Arcade Lines 1.81 headless and compared it with the port.  Read this first if
@@ -6,8 +6,8 @@ the chat context was cleared.  It contains the setup, exact paths, verified
 ground truth, harness usage, the RE mapping, and the remaining work.
 
 Companion chapters:
-[08 — Live oracle](08-live-oracle.md) and
-[10 — Open issues for the next investigation session](10-open-issues.md).
+[08 - Live oracle](08-live-oracle.md) and
+[10 - Open issues for the next investigation session](10-open-issues.md).
 
 ---
 
@@ -86,13 +86,13 @@ Assets (`src/assets.cpp` / `src/assets.h`):
 
 Harness:
 
-* `tools/oracle/record_animation.py` — XWD-based in-memory recorder
+* `tools/oracle/record_animation.py` - XWD-based in-memory recorder
   (no tmpfs exhaustion; 30 fps cap).
-* `tools/oracle/record_score.py` — plans a five-in-a-row, records every
+* `tools/oracle/record_score.py` - plans a five-in-a-row, records every
   candidate move, keeps the burst whose move changes the score.  Supports
   `--origin 163,177` for the oracle and `--origin 0,0` for a port window moved
   to the top-left.
-* `tools/oracle/record_spawn.py` — performs a non-scoring move and records the
+* `tools/oracle/record_spawn.py` - performs a non-scoring move and records the
   spawn/plop burst, reporting which cells gained a new ball.
 
 Verified results:
@@ -123,7 +123,7 @@ The current priorities are:
 2. capture the fan-slide curve and dynamite duration directly from the
    registered 1.81 oracle;
 3. test real HiDPI/multi-monitor behaviour with a compositor;
-4. work through [07 — Open questions](07-open-questions.md) and the
+4. work through [07 - Open questions](07-open-questions.md) and the
    engineering/release backlog.
 
 The registered install at `/home/archvm/workspace/game_install/Arcade Lines`
@@ -323,7 +323,7 @@ scale, usable bounds, and computed asset bounds.
 | Title | 0.065 | 0.0% |
 | Sound/music buttons | 0.045 | 0.0% |
 | Preview caption | 0.070 | 0.0% |
-| Board grid | identical columns/rows | — |
+| Board grid | identical columns/rows | - |
 
 Global set-3 diff is now 4.13 (was 5.62 before the HUD fixes), almost entirely
 dynamic balls/preview/score.  **Do not rewrite the set-3 renderer.**
@@ -638,25 +638,25 @@ Key files:
 
 Specific known targets (all P0/P1/P3/P4 items below are now implemented):
 
-1. **Score formatting** — `src/main.cpp` `drawHud()`: `%d`, blue/white
+1. **Score formatting** - `src/main.cpp` `drawHud()`: `%d`, blue/white
    outlined digits at 0.92× cell, centred on `scorey`.
-2. **Preview count** — the factory queue length, capped by the skin's
+2. **Preview count** - the factory queue length, capped by the skin's
    `max_preview_size`; no `+1`.
-3. **Preview Y** — `py = previewY - cell/2 + i * (cell + gap)`.
-4. **Menus** — `src/main.cpp` `mainMenuModel()` matches §4.5.
-5. **Window sizing** — `applyWindowSize()` maximises to the usable display and
+3. **Preview Y** - `py = previewY - cell/2 + i * (cell + gap)`.
+4. **Menus** - `src/main.cpp` `mainMenuModel()` matches §4.5.
+5. **Window sizing** - `applyWindowSize()` maximises to the usable display and
    centres the frame; the old resize-to-skin path remains only as a fallback.
-6. **HUD hotspots** — `src/main.cpp` `buildUI()` adds invisible hotspots over
+6. **HUD hotspots** - `src/main.cpp` `buildUI()` adds invisible hotspots over
    the sound/music sprites; `onButton(303/304)` applies and saves.
 
 Animation targets still open:
 
-7. **Fan blow** — slide implemented; capture `TPropellerJoker__Dissolve`
+7. **Fan blow** - slide implemented; capture `TPropellerJoker__Dissolve`
    frames to confirm the curve.
-8. **Spawn/plop** — measured: 16 steps, 0.73 s, scale 0.10→1.00.
-9. **Dynamite** — 14 fireball frames at the ~45.6 ms engine step (≈0.64 s);
+8. **Spawn/plop** - measured: 16 steps, 0.73 s, scale 0.10→1.00.
+9. **Dynamite** - 14 fireball frames at the ~45.6 ms engine step (≈0.64 s);
    confirm with a direct capture.
-10. **In-game menu bar** — decide whether to add it, add an F10 overlay, or
+10. **In-game menu bar** - decide whether to add it, add an F10 overlay, or
     document the difference.
 
 Current port command-line options include `--data`, `--screenshot`,
@@ -667,16 +667,16 @@ Current port command-line options include `--data`, `--screenshot`,
 
 ## 9. Definitive implementation order
 
-1. **P0 — HUD (done)**
+1. **P0 - HUD (done)**
    - Score plain decimal, blue/white outlined, centred.
    - Preview count = factory queue length (no `+1`).
    - Preview first-ball centring.
    - Sound/music sprite hotspots.
-2. **P1 — Menu parity (done)**
+2. **P1 - Menu parity (done)**
    - `Game Mode`, `Style/Blue Star`, `Music`, `Special FX`.
    - Game/Help item order and checked states.
    - `More Games` added; promo/registration items omitted.
-3. **P2 — Animations (done for the core loop)**
+3. **P2 - Animations (done for the core loop)**
    - Normal dissolve: shrink + `glitzern2` sparkle.
    - Score popup at the destination.
    - Move speed ≈0.10 s/cell.
@@ -685,12 +685,12 @@ Current port command-line options include `--data`, `--screenshot`,
    - Engine step ≈45.6 ms; propeller 5 frames, fireball 14 frames.
    - Still open: a direct fan-blow/fireball capture to confirm the exact slide
      curve and explosion duration.
-4. **P3 — Set1/set2 (done for HUD)**
+4. **P3 - Set1/set2 (done for HUD)**
    - Per-set sprite rects are native; removed the double scale.
    - Remaining diff is the background resampling kernel (~0.4 levels).
-5. **P4 — Window behaviour (done)**
+5. **P4 - Window behaviour (done)**
    - Maximise to the usable display and centre the frame at integer scale.
-6. **P5 — Regression (in progress)**
+6. **P5 - Regression (in progress)**
    - Add a screenshot matrix for all skins/screens.
    - Compare static regions with `tools/oracle/compare.py`.
    - Keep dynamic board/preview out of exact pixel tests.

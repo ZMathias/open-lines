@@ -271,7 +271,7 @@ void App::updateWindowTitle() {
         SDL_SetWindowTitle(window_, "Arcade Lines");
         return;
     }
-    const std::string title = "Arcade Lines — " + levels_[size_t(selectedLevel_)].name;
+    const std::string title = "Arcade Lines - " + levels_[size_t(selectedLevel_)].name;
     SDL_SetWindowTitle(window_, title.c_str());
 }
 

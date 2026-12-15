@@ -3,9 +3,9 @@
 Thanks for helping. The project has two goals that sometimes pull in
 different directions:
 
-1. **Fidelity** — reproduce the original Arcade Lines 1.81 rules, look, and
+1. **Fidelity** - reproduce the original Arcade Lines 1.81 rules, look, and
    sound.
-2. **Modernity** — build cleanly on Linux, Windows, and macOS, scale to
+2. **Modernity** - build cleanly on Linux, Windows, and macOS, scale to
    high-DPI displays, and stay maintainable.
 
 When they conflict, fidelity wins for gameplay and the original assets, and
@@ -79,9 +79,9 @@ Add a `--rules-test` case whenever you change a rule.
 
 The repository uses tags as milestones:
 
-- `m0-playable` — first playable vertical slice.
-- `m1-rules` — exact matching, scoring, specials, and spawn weights.
-- `m2-hud` — original HUD caption sprites and deterministic undo.
+- `m0-playable` - first playable vertical slice.
+- `m1-rules` - exact matching, scoring, specials, and spawn weights.
+- `m2-hud` - original HUD caption sprites and deterministic undo.
 
 Use `git diff m1-rules..m2-hud` to review a milestone. New work should be a
 small commit on top of the latest tag, with the book updated in the same

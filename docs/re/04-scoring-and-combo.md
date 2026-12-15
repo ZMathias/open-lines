@@ -1,4 +1,4 @@
-# 04 — Scoring, combos, and time bonuses
+# 04 - Scoring, combos, and time bonuses
 
 ## Base points for one row
 

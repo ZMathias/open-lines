@@ -1527,41 +1527,40 @@ void drawTutorialScreen(UiDraw& ui, const Assets& assets, int viewW, int viewH,
 
     static const char* kPageTitles[5] = {
         "Welcome to Arcade Lines!",
-        "How to Move Game Pieces",
-        "Valid & Blocked Paths",
+        "How to Move Balls",
+        "Open & Blocked Paths",
         "Special Pieces & Combos",
-        "Tips & Help"
+        "Hints & Tactics"
     };
     static const char* kPageBodies[5] = {
-        "Welcome! This tutorial will show you how to play Arcade Lines in five easy steps.\n\n"
-        "Arcade Lines is played on a 9x9-squared board, which is filled with colored game pieces.\n\n"
-        "Your goal is to align five or more pieces of the same color into horizontal, vertical or "
-        "diagonal rows. The rows will disappear and your score will increase.",
+        "This short guide explains how to play Arcade Lines in five easy steps.\n\n"
+        "The game is played on a 9x9 grid that fills with colored balls.\n\n"
+        "Line up five or more balls of the same color across, down, or diagonally. "
+        "Completed lines vanish and earn points!",
 
-        "Moving game pieces is very easy:\n\n"
-        "1. Click on the piece you would like to move, and keep the mouse button pressed down.\n\n"
-        "2. Drag it to the destination field while still keeping the mouse button pressed.\n\n"
-        "3. Release the mouse button and watch the piece slide over the board.",
+        "Moving a ball is easy:\n\n"
+        "1. Click the ball you want to move and hold the mouse button down.\n\n"
+        "2. Drag it to an empty square.\n\n"
+        "3. Release the button to roll it there (or click once to pick up a ball, "
+        "then click the destination square).",
 
-        "You can move game pieces to any field on the board, as long as there is a free path to "
-        "their destination. Note that you can even let them slide around corners with a single "
-        "move as shown on the right picture.\n\n"
-        "Game pieces can be moved vertically and horizontally, but not diagonally! The movement "
-        "shown on the left would therefore not be valid since there is no free path.",
+        "A ball can roll to any empty square as long as there is an open lane of "
+        "empty squares to reach it. It can even turn corners in a single move, like "
+        "in the right picture.\n\n"
+        "Balls only roll up, down, left, or right, never diagonally! The move on "
+        "the left is invalid because no open path exists.",
 
-        "Apart from the regular marbles, you will encounter many game pieces which add more variety "
-        "to the game. Most of them, like the paint bucket or the dynamite bar, help you dissolve "
-        "marbles more quickly. Use them wisely to maximize your score!\n\n"
-        "Build several lines in consecutive turns to get the Combo bonus! The first line scores "
-        "as usual, the second is doubled, the third is tripled and so on. The combo ends when you "
-        "make a move that does not complete a row of five same-colored pieces.",
+        "Special pieces like the Paint Bucket and Dynamite help you clear balls "
+        "faster and raise your score. Use them wisely!\n\n"
+        "Clear lines on back-to-back moves to build a Combo bonus: the 2nd clear "
+        "in a row scores 2x, the 3rd scores 3x, and so on. A move that clears "
+        "nothing resets your combo.",
 
-        "Whenever a new special game piece comes up, you will see this cloud with a question sign "
-        "beside the board. Be sure to click on it to get more information about the new game piece.\n\n"
-        "That's it for the basics, but there are quite a few tricks and advanced tactics you can "
-        "use to get higher scores and to keep the board clean. Click on 'Help' > 'Strategy Hints' "
-        "to learn more about them after you get the hang of the basic game.\n\n"
-        "We wish you endless hours of mind-bending fun with Arcade Lines!"
+        "Whenever a new special piece spawns, a question-mark cloud appears above "
+        "the board. Click it to see what that piece does.\n\n"
+        "You now know the basics! Check 'Help' > 'Strategy Hints' anytime for easy "
+        "tips on keeping the board open and getting bigger scores.\n\n"
+        "Have fun playing Arcade Lines!"
     };
 
     drawSubPanel(ui, l.textBox);
@@ -1682,7 +1681,7 @@ void drawPersonalLetterScreen(UiDraw& ui, const Assets& assets, int viewW, int v
     const SDL_FRect badge{l.panel.x + l.panel.w - l.pad - badgeW,
                           l.panel.y + (l.headerH - badgeH) * 0.5f,
                           badgeW, badgeH};
-    drawHeaderBand(ui, l.panel, l.headerH, "Great Job! — Congratulations",
+    drawHeaderBand(ui, l.panel, l.headerH, "Great Job! Congratulations",
                    l.compact ? 15 : 19, {}, 11, badgeW + 12.0f, l.pad);
     drawFittedBadge(ui, badge, "600+ POINTS MASTER", l.compact ? 10 : 11, 8,
                     SDL_Color{76, 56, 18, 235},
@@ -1756,7 +1755,7 @@ void drawStrategyHintsScreen(UiDraw& ui, int viewW, int viewH,
 
     drawHeaderBand(ui, l.panel, l.headerH, "Strategy Hints",
                    l.compact ? 16 : 20,
-                   l.compact ? "" : "Tactics for route control, diagonal scoring, combos, and special pieces.",
+                   l.compact ? "" : "Easy tips for keeping paths open, scoring big lines, combos, and special pieces.",
                    11, 0.0f, l.pad);
 
     struct TacticCard {
@@ -1765,29 +1764,29 @@ void drawStrategyHintsScreen(UiDraw& ui, int viewW, int viewH,
         SDL_Color accent;
     };
     static const TacticCard kCards[6] = {
-        {"Blocking & Route Control",
-         "Keep central corridors open so pieces can reach any side of the board. Avoid sealing off "
-         "corners or dividing the grid into isolated pockets unless completing a clear.",
+        {"Keep Paths Open",
+         "Leave open lanes through the middle so balls can cross the board. Try not to "
+         "wall off corners or trap balls in small pockets unless you are clearing a line.",
          {98, 184, 255, 255}},
-        {"Diagonal Efficiency",
-         "Diagonal clears score as if they were one ball longer (a 5-ball diagonal pays 5 pts instead "
-         "of 3). Favor diagonals when constructing long high-scoring rows.",
+        {"Score More on Diagonals",
+         "Diagonal lines count as one ball longer (a 5-ball diagonal scores 5 pts instead "
+         "of 3). Favor diagonals when building big lines.",
          {92, 214, 148, 255}},
-        {"Combo Timing",
-         "Consecutive clearing moves multiply all move points (2x, 3x, 4x...). Pre-stage 4-in-a-row "
-         "setups before triggering your first clear so the chain continues.",
+        {"Plan Back-to-Back Combos",
+         "Clearing lines on consecutive moves multiplies your points (2x, 3x, 4x...). "
+         "Leave 4-ball setups ready on the board so you can clear one right after another.",
          {255, 214, 108, 255}},
-        {"Fan & Dynamite Tactics",
-         "Fans cannot be moved and blow the nearest orthogonal ball away — clear them early. "
-         "Save Dynamite for crowded boards to explode all balls of its row's dominant color.",
+        {"Fans & Dynamite",
+         "Fans cannot be moved and blow the nearest straight-line ball away, so clear "
+         "them early. Save Dynamite for a crowded board to blast away an entire color.",
          {248, 134, 86, 255}},
-        {"Paint Bucket & Multipliers",
-         "Paint Buckets repaint the surrounding 5x5 square to one color, often sparking chain clears. "
-         "Pair 3x, 6x, and 9x Multipliers with diagonals or 6+ ball lines for huge payouts.",
+        {"Paint Buckets & Multipliers",
+         "Paint Buckets recolor nearby balls in a 5x5 square and often start chain clears. "
+         "Pair 3x, 6x, and 9x Multipliers with diagonals or 6+ ball lines for huge points.",
          {196, 138, 248, 255}},
-        {"Hourglass & Time Mode",
-         "In Time Based mode, clearing 6+ balls adds +4 to +25 seconds and combos grant extra time. "
-         "Dissolve Hourglasses promptly for +15 seconds each.",
+        {"Saving Time",
+         "In Time Based mode, clearing 6+ balls adds +4 to +25 seconds, and combos grant "
+         "bonus time too. Clear Hourglasses quickly for +15 seconds each.",
          {96, 218, 232, 255}},
     };
 
@@ -1852,9 +1851,9 @@ void drawDetailedRulesScreen(UiDraw& ui, int viewW, int viewH,
     const float rulesTop = leftCard.y + (l.compact ? 26.0f : 34.0f);
     const float rulesH = l.compact ? 84.0f : 108.0f;
     static const char* kCoreSummary =
-        "- Move one piece per turn through connected empty orthogonal cells (no diagonal steps).\n"
-        "- Align 5 or more matching balls horizontally, vertically, or diagonally to dissolve them.\n"
-        "- Clearing turns spawn no new balls and advance your combo multiplier (2x, 3x, 4x...).";
+        "- Move one ball per turn through connected open squares (up, down, left, right only).\n"
+        "- Line up 5 or more matching balls across, down, or diagonally to clear them.\n"
+        "- Clearing turns spawn no new balls and raise your combo multiplier (2x, 3x, 4x...).";
     drawWrappedFittedText(ui, kCoreSummary, leftCard.x + cPad, rulesTop,
                           leftCard.w - cPad * 2.0f, rulesH,
                           l.compact ? 11 : 12, 8, kBodyColor, 1.24f);
@@ -1906,13 +1905,13 @@ void drawDetailedRulesScreen(UiDraw& ui, int viewW, int viewH,
         SDL_Color badge;
     };
     static const SpecialDesc kSpecials[7] = {
-        {"Two-Color", "Matches either of its two displayed colors.", {82, 168, 238, 255}},
-        {"Joker", "Wildcard for any color (needs >=1 real color).", {218, 122, 240, 255}},
-        {"Multiplier", "Wildcard; 3x/6x/9x multiplies row points.", {248, 202, 76, 255}},
-        {"Paint Bucket", "Wildcard; repaints surrounding 5x5 area one color.", {92, 212, 148, 255}},
-        {"Dynamite", "Wildcard; explodes all balls of dominant color.", {240, 96, 92, 255}},
-        {"Fan", "Immovable wildcard; blows nearest ball to far edge.", {142, 198, 246, 255}},
-        {"Hourglass", "Time mode wildcard; adds +15 seconds on clear.", {110, 224, 232, 255}},
+        {"Two-Color", "Counts as either of its two displayed colors.", {82, 168, 238, 255}},
+        {"Joker", "Matches any color (needs at least 1 real color).", {218, 122, 240, 255}},
+        {"Multiplier", "Wildcard; 3x, 6x, or 9x multiplies the line's points.", {248, 202, 76, 255}},
+        {"Paint Bucket", "Wildcard; recolors nearby balls in a 5x5 square.", {92, 212, 148, 255}},
+        {"Dynamite", "Wildcard; blasts all balls of the line's main color.", {240, 96, 92, 255}},
+        {"Fan", "Cannot move; wildcard that blows one nearby ball away.", {142, 198, 246, 255}},
+        {"Hourglass", "Time mode wildcard; adds +15 seconds when cleared.", {110, 224, 232, 255}},
     };
     const float spTop = rightCard.y + (l.compact ? 26.0f : 34.0f);
     const float spH = std::max(70.0f, rightCard.y + rightCard.h - cPad - spTop);
@@ -1967,7 +1966,7 @@ void drawAboutScreen(UiDraw& ui, int viewW, int viewH,
     const float badgeW = std::min(l.body.w, 460.0f);
     const float badgeH = l.compact ? 26.0f : 30.0f;
     const SDL_FRect badge{l.body.x + (l.body.w - badgeW) * 0.5f, l.body.y, badgeW, badgeH};
-    drawFittedBadge(ui, badge, "Arcade Lines — 1.81 Open Source C++/SDL3 Reconstruction",
+    drawFittedBadge(ui, badge, "Arcade Lines - 1.81 Open Source C++/SDL3 Reconstruction",
                     l.compact ? 11 : 12, 8,
                     SDL_Color{28, 62, 108, 235},
                     SDL_Color{104, 182, 250, 235}, kTitleColor);

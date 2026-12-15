@@ -1,4 +1,4 @@
-# 03 — Balls and special pieces
+# 03 - Balls and special pieces
 
 ## Matching model
 

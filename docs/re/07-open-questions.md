@@ -1,4 +1,4 @@
-# 07 — Open questions and verification backlog
+# 07 - Open questions and verification backlog
 
 This chapter is deliberately honest about what is still approximate. Each item
 names the evidence needed and the place in the port that would change.
@@ -180,7 +180,7 @@ rows, difficulty radios, and the month/all-time filter. Scores are stored as
 `mode, score, name, date` in a tab-separated text file; the old `mode score`
 format still loads. The internet list and upload path are intentionally
 offline, and the full highscore-name-entry submission form is not used. See
-[11 — DFM resources](11-dfm-resources.md) for the exact form layout.
+[11 - DFM resources](11-dfm-resources.md) for the exact form layout.
 
 ### Autosave
 
@@ -195,7 +195,7 @@ half-finished moves rejected, settings and highscores stored alongside it).
 The localized string table is `mode=enc`: custom-base64 + Blowfish-ECB with the
 48-character key at `0x006a2765`.  It has been decoded; the exact runtime menu
 captions and the id mapping are in
-[11 — DFM resources](11-dfm-resources.md).  The port uses those English
+[11 - DFM resources](11-dfm-resources.md).  The port uses those English
 strings, including `Game Mode`, `Regular Lite Edition`, `Style`, `Standard`,
 and the `Music` / `Special FX` volume submenus.
 
@@ -203,7 +203,7 @@ and the `Music` / `Special FX` volume submenus.
 
 The VCL forms (menu, game over, statistics, highscores, custom mode) are
 `RT_RCDATA` resources inside the executable.  They have been extracted and
-decoded; see [11 — DFM resources](11-dfm-resources.md) for the resource table,
+decoded; see [11 - DFM resources](11-dfm-resources.md) for the resource table,
 the exact main-menu captions, and the game-over/statistics/highscore control
 layouts.  The port matches the top-level menu captions and difficulty names.
 The game-over form now uses its runtime 320x119 bitmap and DFM geometry; the

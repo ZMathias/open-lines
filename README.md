@@ -1,4 +1,4 @@
-# Arcade Lines — Open Source Port
+# Arcade Lines - Open Source Port
 
 > This project is not affiliated with Lobstersoft.
 > Arcade Lines and its assets remain the property of their respective owners.

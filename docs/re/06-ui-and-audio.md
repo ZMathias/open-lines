@@ -1,4 +1,4 @@
-# 06 — UI composition and audio
+# 06 - UI composition and audio
 
 ## Logical layout
 
@@ -33,13 +33,13 @@ The layout sheet is a single set-3 image containing the panels, labels,
 buttons, and the pieces of the smaller layouts. The original does not draw it
 as one flat background. The `.als` file defines:
 
-- `set1_background.jpg` / `set2_background.jpg` — the set-3 sheet scaled
+- `set1_background.jpg` / `set2_background.jpg` - the set-3 sheet scaled
   once by 454/1000 or 717/1000;
-- `setN_scorecaption0` / `setN_scorecaption2000` — cropped “Score:” labels;
-- `setN_previewcaption0` / `setN_previewcaption2000` — cropped “Next Balls:”;
-- `setN_timecaption0` / `setN_timecaption2000` — cropped “Time left:”;
-- `setN_scorex/y`, `setN_timex/y`, `setN_previewx/y` — number/ball positions;
-- `setN_scorecaption0x/y`, etc. — caption positions.
+- `setN_scorecaption0` / `setN_scorecaption2000` - cropped “Score:” labels;
+- `setN_previewcaption0` / `setN_previewcaption2000` - cropped “Next Balls:”;
+- `setN_timecaption0` / `setN_timecaption2000` - cropped “Time left:”;
+- `setN_scorex/y`, `setN_timex/y`, `setN_previewx/y` - number/ball positions;
+- `setN_scorecaption0x/y`, etc. - caption positions.
 
 The port parses those crops and positions, draws set 3 at 1:1, and scales the
 set-1/set-2 crops by the same factor as their background. This is why the HUD

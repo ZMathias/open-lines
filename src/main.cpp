@@ -9,7 +9,7 @@ namespace {
 
 void printUsage(const char* argv0) {
     std::printf(
-        "Arcade Lines — Open Source Port\n"
+        "Arcade Lines - Open Source Port\n"
         "Usage: %s [options]\n"
         "  --data <dir>        Path to the original Arcade Lines install (or assets/original)\n"
         "  --mode <0-7>        Start mode for --screenshot (default 2)\n"

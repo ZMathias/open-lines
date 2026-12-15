@@ -1,4 +1,4 @@
-# Arcade Lines Port — Fidelity and Modernization Plan
+# Arcade Lines Port - Fidelity and Modernization Plan
 
 Status: in progress. Section 1 (rendering foundation) is complete and tagged
 `m5-render`; sections 2 (HUD/feel) and 3 (menu) are implemented in the current
@@ -15,7 +15,7 @@ release) remain.  This file is the working plan; milestones are tagged in git.
 3. Modernize the implementation where it does not change the game: RNG,
    rendering, timing, audio callback, build/test tooling.
 
-## 1. Rendering foundation (complete — `m5-render`)
+## 1. Rendering foundation (complete - `m5-render`)
 
 - [x] Add a `Skin`/`GraphicsSet` abstraction that parses any of the three
       `Blue Star_SetN.als` files and selects the matching size set.
@@ -71,7 +71,7 @@ title, and buttons land exactly on their `.als` rectangles.
       radios, month/all-time filter, and the DFM button strip.  The internet
       pane is visible but offline.
 
-## 3. Menu (complete — `m6-menu`)
+## 3. Menu (complete - `m6-menu`)
 
 - [x] Replace the dark-panel menu with the original `TMainForm` composition:
       splash, mode selector, and the DFM menu bar.  The 650x490 composition is

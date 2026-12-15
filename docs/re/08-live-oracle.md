@@ -1,4 +1,4 @@
-# 08 — Live oracle: verified 1.81 behaviour
+# 08 - Live oracle: verified 1.81 behaviour
 
 This chapter records ground truth obtained by running the original Windows
 binary headless under Wine/Xvfb and comparing its pixels with the port.  It
@@ -67,7 +67,7 @@ At 1273×890 the port is already very close for static art:
 | Title | 0.065 | 0.0% |
 | Sound/music buttons | 0.045 | 0.0% |
 | Preview caption | 0.070 | 0.0% |
-| Board grid | identical columns/rows | — |
+| Board grid | identical columns/rows | - |
 
 The board grid lands on exactly the same coordinates.  Most remaining global
 difference is dynamic content (balls, preview, score number).

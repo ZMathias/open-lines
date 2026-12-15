@@ -1,4 +1,4 @@
-# 01 — File formats and asset pipeline
+# 01 - File formats and asset pipeline
 
 The original install is a mix of custom binary formats, ordinary images, OGG
 audio, and Windows resources. The port keeps the original files in the
@@ -65,13 +65,13 @@ the same names in `src/level.cpp`.
 | `0x148` | `startballs` | Pieces on the initial board |
 | `0x14c` | `startnextsteps…` | First steps-to-increase counter |
 | `0x150` | `startsteps…` | Second steps-to-increase counter |
-| `0x154` | — | Ball-factory probability map handle |
-| `0x158` | — | Current undo count |
-| `0x15c` | — | Current balls-per-move |
-| `0x160` | — | Steps until the next increase |
-| `0x164` | — | Next steps value |
-| `0x168` | — | Balls to drop on the next move |
-| `0x16c` | — | Current time left |
+| `0x154` | - | Ball-factory probability map handle |
+| `0x158` | - | Current undo count |
+| `0x15c` | - | Current balls-per-move |
+| `0x160` | - | Steps until the next increase |
+| `0x164` | - | Next steps value |
+| `0x168` | - | Balls to drop on the next move |
+| `0x16c` | - | Current time left |
 | `0x170` | `handle` | Level number |
 
 ### Factory probabilities
@@ -118,7 +118,7 @@ Known layouts:
 | Set | Background | Board origin | Cell | Notes |
 | --- | --- | --- | --- | --- |
 | 1 | `bluestar_set1_background` 578×404 | `(153, 53)` | 36 | Original small layout |
-| 2 | `bluestar_set2_*` | — | — | Alternate skin |
+| 2 | `bluestar_set2_*` | - | - | Alternate skin |
 | 3 | `bluestar_set3_background` 1273×890 | `(333, 116)` | 80 | Large “deluxe” skin |
 
 The `.tga` files are **not** real TGA files. They are JPEG data with a `.tga`

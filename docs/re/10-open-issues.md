@@ -1,9 +1,9 @@
-# 10 — Open issues for the next investigation session
+# 10 - Open issues for the next investigation session
 
 This chapter is the starting point for the next session.  It records four
 user-reported defects with the current code paths, the evidence gathered so
 far, and concrete investigation paths.  It is intentionally separate from
-[08 — Live oracle](08-live-oracle.md) and [09 — Session handoff](09-session-handoff.md),
+[08 - Live oracle](08-live-oracle.md) and [09 - Session handoff](09-session-handoff.md),
 which describe the verified 1.81 behaviour and the implemented port state.
 
 Current committed baseline: `616fdff`
@@ -13,7 +13,7 @@ untracked.
 
 > **Status:** the four defects below were fixed at `616fdff`.  They are kept as
 > a record of the investigation, not as an active task list.  The remaining
-> work is tracked in [07 — Open questions](07-open-questions.md), the audio and
+> work is tracked in [07 - Open questions](07-open-questions.md), the audio and
 > DPI verification gaps, and the release/quality backlog.
 
 ---
@@ -54,20 +54,20 @@ audible, so the audio device and mixer callback are working; this is not a
 
 ### Current code
 
-* `src/assets.cpp:731` — `musicData_ = readBytes(dir + "/sound/Cosmic.XM");`
+* `src/assets.cpp:731` - `musicData_ = readBytes(dir + "/sound/Cosmic.XM");`
   The file exists and is a valid FastTracker II module
   (`file assets/original/sound/Cosmic.XM`).
-* `src/audio.cpp:13-33` — `Audio::init()`:
+* `src/audio.cpp:13-33` - `Audio::init()`:
   - opens `SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, ...)`;
   - **returns false immediately if the stream fails**, before loading music;
   - constructs `openmpt::module(assets.musicData())` inside a `try` and silently
     resets `music_` on any exception;
   - calls `SDL_ResumeAudioStreamDevice(stream_)`.
-* `src/audio.cpp:66-75` — `Audio::mix()` adds `music_->read_interleaved_stereo(...) * musicVolume_`.
-* `src/main.cpp:550` — `applySettings()` sets
+* `src/audio.cpp:66-75` - `Audio::mix()` adds `music_->read_interleaved_stereo(...) * musicVolume_`.
+* `src/main.cpp:550` - `applySettings()` sets
   `audio_.setMusicVolume(musicOn_ ? musicVolume_ : 0.0f)`.
-* `src/main.cpp:519-523` — `loadSettings()` reads `music_on`, `music_volume`.
-* `src/main.cpp:425` — the `--mute` CLI forces `musicOn_ = false`.
+* `src/main.cpp:519-523` - `loadSettings()` reads `music_on`, `music_volume`.
+* `src/main.cpp:425` - the `--mute` CLI forces `musicOn_ = false`.
 
 ### Likely causes, in order
 
@@ -130,14 +130,14 @@ moving it.  From the original, the ball sound is only played when balls
 
 ### Current triggers
 
-* `src/main.cpp:863` — `handleBoardClick()` plays `plop` when a movable ball is
+* `src/main.cpp:863` - `handleBoardClick()` plays `plop` when a movable ball is
   **selected**.
-* `src/game.cpp:637` — `Game::move()` pushes `Event::Move`.
-* `src/main.cpp:677` — `handleGameEvents()` maps `Event::Move` to `plop`.
+* `src/game.cpp:637` - `Game::move()` pushes `Event::Move`.
+* `src/main.cpp:677` - `handleGameEvents()` maps `Event::Move` to `plop`.
   A single move therefore plays **two** plops (selection + move).
-* `src/game.cpp:579` — `Game::resolveMatches()` pushes one `Event::Clear` per
+* `src/game.cpp:579` - `Game::resolveMatches()` pushes one `Event::Clear` per
   resolve pass.
-* `src/main.cpp:678` — `Event::Clear` maps to `plop_away` (the likely reverse /
+* `src/main.cpp:678` - `Event::Clear` maps to `plop_away` (the likely reverse /
   removal sound).
 * Spawn/plop animations (`Game::placeOnRandomEmpty`, `spawnFromQueue`) do **not**
   play a sound at all.
@@ -178,7 +178,7 @@ The user's live observation is the strongest evidence:
 * Remove the selection `plop` at `src/main.cpp:863`.
 * Remove or repurpose `Event::Move`; do not play `plop` on every move.
 * Add a spawn event/sound when `placeOnRandomEmpty`/`spawnFromQueue` adds a ball
-  (once per ball or once per batch — confirm with the oracle).
+  (once per ball or once per batch - confirm with the oracle).
 * Keep `plop_away` for dissolves, but confirm the granularity.
 * Keep special sounds (`explode`, `fan`, `hourglass`, `splash`, `combo`) as
   separate events.
@@ -194,7 +194,7 @@ pixelated/aliased edges while others look clean.
 
 ### Strong hypothesis: half-pixel frame offset
 
-`src/main.cpp:191-202` — `computeViewTransform()` centres the frame with:
+`src/main.cpp:191-202` - `computeViewTransform()` centres the frame with:
 
 ```cpp
 t.ox = (float(outW) - float(w) * t.scale) * 0.5f;
@@ -208,7 +208,7 @@ ox = (1600 - 1273) / 2 = 163.5
 oy = (1200 - 890) / 2 = 155.0
 ```
 
-`src/main.cpp:2079-2097` — `presentFrame()` draws the frame texture at that
+`src/main.cpp:2079-2097` - `presentFrame()` draws the frame texture at that
 fractional destination.  The frame texture uses `SDL_SCALEMODE_NEAREST`
 (`ensureFrame()`), so a half-pixel offset can duplicate/drop a source column.
 The original’s content starts at integer x=163 at 1600×1200; the port’s
@@ -219,7 +219,7 @@ the set3 width is odd.
 
 ### Other rendering suspects
 
-* `src/main.cpp:1103-1104` — `drawPiece()`:
+* `src/main.cpp:1103-1104` - `drawPiece()`:
   ```cpp
   const float ox = x + (cell - w) * 0.5f;
   const float oy = y + (cell - w) * 0.5f;
@@ -227,7 +227,7 @@ the set3 width is odd.
   At rest `w == cell`, so these are integers.  During the 0.73 s plop they are
   fractional; that is expected, but the texture scale mode should remain
   `NEAREST` for pixel art.
-* `src/assets.cpp:649` — the ball atlas is created with the default
+* `src/assets.cpp:649` - the ball atlas is created with the default
   `SDL_SCALEMODE_NEAREST`; the background sheet uses `SDL_SCALEMODE_LINEAR`
   (`src/assets.cpp:666`).  Verify that the ball texture was not switched to
   linear anywhere.
@@ -239,7 +239,7 @@ the set3 width is odd.
 * All regular balls use the same `set3_ballmask.jpg` alpha; a green-specific
   alpha bug is unlikely, but check the sprite/alpha rect mapping for
   `set3_green.jpg` (`400,0,480,80`) and the generic mask.
-* `src/assets.cpp:655-666` — the set3 background is 1:1; set1/set2 are
+* `src/assets.cpp:655-666` - the set3 background is 1:1; set1/set2 are
   bilinearly resized.  If the report is from set1/set2, the resampling kernel
   is a separate source of softness.
 
@@ -288,20 +288,20 @@ user wants both gone and wants platform-native toolbar/menu items instead.
 
 ### Current code
 
-* `src/main.cpp:75` — `mainMenuModel()` defines the custom menu tree
+* `src/main.cpp:75` - `mainMenuModel()` defines the custom menu tree
   (`Game`, `Game Mode`, `Graphics Settings`, `Sound Volume`, `More Games`,
   `Help`).
-* `src/main.cpp:1598` — `drawMenuBar()` paints the Win95-style bar and custom
+* `src/main.cpp:1598` - `drawMenuBar()` paints the Win95-style bar and custom
   popups.
-* `src/main.cpp:1670` — `drawMenu()` draws the splash plus the custom bar.
-* `src/main.cpp:1867` — `drawPaused()` draws the `PAUSED` overlay.
-* `src/main.cpp:722` — `buildUI()` adds the Paused buttons:
+* `src/main.cpp:1670` - `drawMenu()` draws the splash plus the custom bar.
+* `src/main.cpp:1867` - `drawPaused()` draws the `PAUSED` overlay.
+* `src/main.cpp:722` - `buildUI()` adds the Paused buttons:
   `Resume`, `Settings`, `Main Menu` (ids 400/401/402).
-* `src/main.cpp:1993` — `drawButton()` draws low-resolution rounded rectangles
+* `src/main.cpp:1993` - `drawButton()` draws low-resolution rounded rectangles
   and TTF text.
-* `src/main.cpp:2138-2141` — Escape toggles `Screen::Playing` ↔
+* `src/main.cpp:2138-2141` - Escape toggles `Screen::Playing` ↔
   `Screen::Paused`.
-* `src/main.cpp:794` — `onButton(301)` enters `Screen::Paused`.
+* `src/main.cpp:794` - `onButton(301)` enters `Screen::Paused`.
 
 ### What the original does
 
@@ -341,7 +341,7 @@ platform-specific layer:
   Startup` if not implemented, `Show Hints During Game` if not wired).  The
   user calls the current menu “non-sense”; keep only functional actions.
 * The original menu captions/order are documented in
-  [08 — Live oracle](08-live-oracle.md#menu-bar-evaluation-build), but the
+  [08 - Live oracle](08-live-oracle.md#menu-bar-evaluation-build), but the
   *styling* should be native, not a Win95 imitation.
 * Keep the existing game canvas and HUD untouched; this is a chrome/UI change,
   not a renderer change.
@@ -408,7 +408,7 @@ Notes:
   `~/.local/share/arcade-lines-port/arcade-lines/settings.txt` and may contain
   `music_on=0`, `sfx_on=0` from earlier tests.
 * **Display/DPI:** the port now uses the window’s current display and reacts to
-  display/scale changes.  See [09 — Session handoff](09-session-handoff.md#41a-dpi-and-multi-monitor).
+  display/scale changes.  See [09 - Session handoff](09-session-handoff.md#41a-dpi-and-multi-monitor).
 * **Build:** on this machine `tools/build-env.sh` supplies the user-space
   GCC/CMake/Ninja toolchain.  With the packages above, the normal
   `cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release` works without the
@@ -436,7 +436,7 @@ canvas is not regressed.
 
 ---
 
-## 7. Latest pass — matching, jokers, and proportional UI
+## 7. Latest pass - matching, jokers, and proportional UI
 
 ### 7.1 Line clears with a joker behind a blocker
 
@@ -509,12 +509,12 @@ The port now uses the original names for the mapped features:
 | `GetMostFrequentColor` | `Game::getMostFrequentColor` |
 | `TPaintBucketJoker::SetState` | `Game::paintBucketSetState` |
 | `TPropellerJoker::ProcessAction` (`0x00419f90`, `+0x50`) | `Game::propellerDissolve` (port currently fires on dissolve rather than per turn) |
-| `TFivepGame::ProcessPropellers` (`0x004a3b24`) | — (per-turn dispatch in `StepTurnState` states 6 & 7) |
+| `TFivepGame::ProcessPropellers` (`0x004a3b24`) | - (per-turn dispatch in `StepTurnState` states 6 & 7) |
 | `TFivepLevel::RandomBallColor` | `Game::randomBallColor` |
 | `TPropellerJoker` | `PieceKind::Propeller` |
 | `TPaintBucketJoker` | `PieceKind::PaintBucket` |
 
-### 7.7 Latest pass — dynamite, combo, tests, timestep
+### 7.7 Latest pass - dynamite, combo, tests, timestep
 
 * **Dynamite row balls.** `TDynamiteJoker::Dissolve` (`0x00419720`) calls
   `SetStatusForCertainBallColor` (`0x005181d8`) with the row colour and state
@@ -534,7 +534,7 @@ The port now uses the original names for the mapped features:
   capped at 250 ms.
 * **Oracle staging.** The level cache, demo start board, factory-probability
   limitation, and modal-dialog pitfalls are documented in
-  [08 — Live oracle](08-live-oracle.md).  The next capture should stage a
+  [08 - Live oracle](08-live-oracle.md).  The next capture should stage a
   propeller/dynamite from the preview queue on a normal `minimumrowsize=5`
   board.
 

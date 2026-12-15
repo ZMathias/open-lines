@@ -1,4 +1,4 @@
-# 05 — Spawning, probabilities, and the schedule
+# 05 - Spawning, probabilities, and the schedule
 
 ## Weighted table
 
@@ -66,7 +66,7 @@ do {
 board whose class name matches the chosen template. Template vtable `+0x54`
 (`TBall__GetMaxInstancesOnBoard` `0x0041b440`) returns `10000` for every piece
 except `TPropellerJoker__GetMaxInstancesOnBoard` (`0x004df624`), which returns
-**`2`** — capping propellers on the board at 2.
+**`2`** - capping propellers on the board at 2.
 
 The original RNG is `FUN_0042f8d0`, a thunk to `FUN_0060d7e4`, the compiler
 runtime's 32-bit LCG:
@@ -137,7 +137,7 @@ Rules:
 
 * **Every completed move advances the schedule**, including moves that clear
   lines (`0x49e0f7` and `0x49e195`).
-* **Balls are injected only on a clean move** — no structure dissolved anywhere
+* **Balls are injected only on a clean move** - no structure dissolved anywhere
   in the cascade.  A clear injects and refills nothing, unless it empties the
   board completely; then the same spawn path runs.
 * The number that actually lands is the **queue length built at the end of the

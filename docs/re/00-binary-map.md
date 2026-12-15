@@ -1,4 +1,4 @@
-# 00 — Binary map and class catalogue
+# 00 - Binary map and class catalogue
 
 ## Segments and conventions
 
@@ -63,16 +63,16 @@ vtables. The following slots are stable on the primary vtable of every ball:
 
 | Offset | Index | Meaning |
 | --- | ---: | --- |
-| `0x24` | 9 | `IsMovable` — `1` by default (`0x0041bea4`), `0` for `TPropellerJoker` (`0x004df61c`) |
-| `0x2c` | 11 | `Move` — animate along a path (`0x004153b8`) |
-| `0x30` | 12 | `IsJoker` — `1` for every special (`0x004df49c`), `0` for coloured balls (`0x0041bec4`) |
-| `0x38` | 14 | `IsColored` — `1` for `TColoredBall` (`0x0041bed4`), `0` otherwise (`0x0041c0f8`) |
-| `0x40` | 16 | `GetScoreMultiplier` — `1` (`0x0041bee4`), or `3`/`6`/`9` for multiplicators (`0x004df978`) |
-| `0x44` | 17 | `FitsTogetherWith` — row compatibility (`0x00417df4` / `0x00417fa4`) |
-| `0x48` | 18 | `Dissolve` — special effect called by the row dissolver (`0x0041bef0` `TBall__DissolveNoop` for regular/two-colour/joker/multiplicator/propeller/magnet; implemented by paint bucket, dynamite, hourglass) |
-| `0x4c` | 19 | `TriggerHint` — offer special hint (`0x0041bef8` no-op default) |
-| `0x50` | 20 | `ProcessAction` — per-turn action called every turn by `TFivepGame__ProcessPropellers` (`0x004a3b24`) in `StepTurnState` states 6 & 7 (`0x00419f90` `TPropellerJoker__ProcessAction`; `0x0041bf00` `TBall__ProcessActionNoop` / `0x00419e3c` `TMagnetJoker__ProcessAction` return `0`) |
-| `0x54` | 21 | `GetMaxInstancesOnBoard` — board cap checked by `TBallFactory__CreateNewBall` (`0x0041b440` returns `10000`; `0x004df624` `TPropellerJoker__GetMaxInstancesOnBoard` returns `2`) |
+| `0x24` | 9 | `IsMovable` - `1` by default (`0x0041bea4`), `0` for `TPropellerJoker` (`0x004df61c`) |
+| `0x2c` | 11 | `Move` - animate along a path (`0x004153b8`) |
+| `0x30` | 12 | `IsJoker` - `1` for every special (`0x004df49c`), `0` for coloured balls (`0x0041bec4`) |
+| `0x38` | 14 | `IsColored` - `1` for `TColoredBall` (`0x0041bed4`), `0` otherwise (`0x0041c0f8`) |
+| `0x40` | 16 | `GetScoreMultiplier` - `1` (`0x0041bee4`), or `3`/`6`/`9` for multiplicators (`0x004df978`) |
+| `0x44` | 17 | `FitsTogetherWith` - row compatibility (`0x00417df4` / `0x00417fa4`) |
+| `0x48` | 18 | `Dissolve` - special effect called by the row dissolver (`0x0041bef0` `TBall__DissolveNoop` for regular/two-colour/joker/multiplicator/propeller/magnet; implemented by paint bucket, dynamite, hourglass) |
+| `0x4c` | 19 | `TriggerHint` - offer special hint (`0x0041bef8` no-op default) |
+| `0x50` | 20 | `ProcessAction` - per-turn action called every turn by `TFivepGame__ProcessPropellers` (`0x004a3b24`) in `StepTurnState` states 6 & 7 (`0x00419f90` `TPropellerJoker__ProcessAction`; `0x0041bf00` `TBall__ProcessActionNoop` / `0x00419e3c` `TMagnetJoker__ProcessAction` return `0`) |
+| `0x54` | 21 | `GetMaxInstancesOnBoard` - board cap checked by `TBallFactory__CreateNewBall` (`0x0041b440` returns `10000`; `0x004df624` `TPropellerJoker__GetMaxInstancesOnBoard` returns `2`) |
 | `0x58` | 22 | `DeserializeChildObject` / blitter dispatch |
 | `0x5c` | 23 | `GetSecondColor` |
 
