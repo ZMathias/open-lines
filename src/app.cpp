@@ -2370,6 +2370,12 @@ int App::rulesTest() {
                   g.scorePopups().back().combo == 2 &&
                   g.scorePopups().back().points == 6,
               "ScorePopup records basePoints=3 and combo=2 on x2 move");
+        g.updateAnimations(1.20f);
+        check(!g.scorePopups().empty(),
+              "ScorePopup stays active mid-float at 1.20s (~2.005s float duration)");
+        g.updateAnimations(0.90f);
+        check(g.scorePopups().empty(),
+              "ScorePopup expires after 2.005s float duration");
         for (int s = 0; s < 30 && g.isBusy(); ++s) g.updateAnimations(0.1f);
 
         std::ostringstream oss;
@@ -2977,14 +2983,14 @@ int App::screenshot(const std::string& path, int mode, uint32_t seed, int moves,
 
         game_.move(4, 2, 4, 1);
         game_.updateAnimations(game_.moveAnim().duration + 0.01f);
-        game_.updateAnimations(1.20f);
+        game_.updateAnimations(2.10f);
         game_.takeEvents();
 
         game_.move(4, 5, 4, 4);
         game_.updateAnimations(game_.moveAnim().duration + 0.01f);
         handleGameEvents();
         hints_.update(2.0f);
-        game_.updateAnimations(0.25f);
+        game_.updateAnimations(0.65f);
         comboDisplay_ = game_.combo();
         comboIn_ = 1.0f;
         comboOut_ = 0.0f;

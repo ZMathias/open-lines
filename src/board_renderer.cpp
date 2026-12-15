@@ -645,24 +645,30 @@ void BoardRenderer::render(UiDraw& ui, const Assets& assets, const Game& game,
     }
 
     // Original: TFivepGame::ResolveDissolveAndScore @ 0x004a2a7c
+    // Floating combofont text rises by 0.5 * cellH over 2.005s via 0.5*(1 - cos(pi*u))
+    // while glitzern2 sparkles over the destination cell for the first ~1.10s.
     for (const ScorePopup& p : game.scorePopups()) {
-        const float u = std::clamp(p.t / 1.10f, 0.0f, 1.0f);
-        const float alpha = u < 0.90f ? 1.0f : std::clamp((1.0f - u) / 0.10f, 0.0f, 1.0f);
+        const float cx = float(L.boardX + p.x * L.cell) + float(L.cell) * 0.5f;
+        const float cy = float(L.boardY + p.y * L.cell) + float(L.cell) * 0.5f;
+        if (p.t < 1.10f) {
+            drawDissolveSparkle(assets, cx, cy, std::clamp(p.t / 1.10f, 0.0f, 1.0f));
+        }
+        const float u = std::clamp(p.t / 2.005f, 0.0f, 1.0f);
+        const float alpha = u < 0.80f ? 1.0f : std::clamp((1.0f - u) / 0.20f, 0.0f, 1.0f);
+        const float ease = state.reducedMotion ? 0.0f : 0.5f * (1.0f - std::cos(u * 3.14159265f));
+        const float floatY = -0.5f * float(L.cell) * ease;
         const std::string text = (p.combo > 1)
             ? (std::to_string(p.basePoints) + "x" + std::to_string(p.combo))
             : std::to_string(p.basePoints > 0 ? p.basePoints : p.points);
         const float scale = 0.92f;
         const float w = ui.bitmapWidth(text, scale);
         const float h = ui.bitmapHeight(text, scale);
-        const float cx = float(L.boardX + p.x * L.cell) + float(L.cell) * 0.5f;
-        const float cy = float(L.boardY + p.y * L.cell) + float(L.cell) * 0.5f;
         const Uint8 a = Uint8(std::clamp(alpha, 0.0f, 1.0f) * 255.0f);
         if (a > 0) {
-            ui.drawBitmapTextOutlined(text, cx - w * 0.5f, cy - h * 0.5f, scale,
+            ui.drawBitmapTextOutlined(text, cx - w * 0.5f, cy - h * 0.5f + floatY, scale,
                                       SDL_Color{255, 255, 255, a},
                                       SDL_Color{255, 255, 255, Uint8(int(a) * 220 / 255)});
         }
-        drawDissolveSparkle(assets, cx, cy, u);
     }
 
     if (hoverValid && !(state.hoverX == state.selectedX && state.hoverY == state.selectedY) &&

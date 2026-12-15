@@ -1152,10 +1152,10 @@ void Game::updateAnimations(float dt) {
                                         [](const Dissolve& d) { return d.t >= 0.73f; }),
                          dissolves_.end());
         for (auto& p : scorePopups_) p.t += step;
-        // Oracle capture: the blue/white score digit stays over the destination
-        // ball for the full 24-step glitzern sparkle (about 1.09 s at 30 fps).
+        // ResolveDissolveAndScore (0x004a2a7c) spawns floating combofont text with
+        // TMyFloat(2, 5, 3) (~2.005 s) upward float while glitzern2 sparkles for ~1.10 s.
         scorePopups_.erase(std::remove_if(scorePopups_.begin(), scorePopups_.end(),
-                                          [](const ScorePopup& p) { return p.t >= 1.10f; }),
+                                          [](const ScorePopup& p) { return p.t >= 2.005f; }),
                            scorePopups_.end());
         for (auto& b : propellerPushes_) b.t += step;
         propellerPushes_.erase(std::remove_if(propellerPushes_.begin(), propellerPushes_.end(),
