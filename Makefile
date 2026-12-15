@@ -1,30 +1,26 @@
-CXX ?= g++
-CXXFLAGS ?= -O2 -g
-CXXFLAGS += -std=c++20 -Wall -Wextra -Wpedantic -MMD -MP $(shell pkg-config --cflags sdl3 sdl3-ttf libopenmpt vorbisfile vorbis ogg)
-LDFLAGS += $(shell pkg-config --libs sdl3 sdl3-ttf libopenmpt vorbisfile vorbis ogg)
+BUILD_DIR ?= build
+BUILD_TYPE ?= Release
+ENV_SETUP := if [ -f tools/build-env.sh ]; then . ./tools/build-env.sh; fi
 
-SRC := $(wildcard src/*.cpp)
-OBJ := $(SRC:.cpp=.o)
-DEPS := $(OBJ:.o=.d)
+.PHONY: all configure build test run hd-assets clean
 
-.PHONY: all clean run test
+all: build
 
-all: arcade-lines
+configure:
+	@bash -c '$(ENV_SETUP); GEN=""; if command -v ninja >/dev/null 2>&1; then GEN="-G Ninja"; fi; cmake -S . -B "$(BUILD_DIR)" $$GEN -DCMAKE_BUILD_TYPE="$(BUILD_TYPE)"'
 
-arcade-lines: $(OBJ)
-	$(CXX) $(OBJ) -o $@ $(LDFLAGS)
+build:
+	@if [ ! -f "$(BUILD_DIR)/CMakeCache.txt" ]; then $(MAKE) configure; fi
+	@bash -c '$(ENV_SETUP); JOBS=$$(nproc 2>/dev/null || echo 4); cmake --build "$(BUILD_DIR)" -j "$$JOBS"'
 
-src/%.o: src/%.cpp
-	$(CXX) $(CXXFLAGS) -Isrc -c $< -o $@
+test: build
+	@bash -c '$(ENV_SETUP); ctest --test-dir "$(BUILD_DIR)" --output-on-failure'
 
-run: arcade-lines
-	./arcade-lines
+run: build
+	@bash -c '$(ENV_SETUP); exec "./$(BUILD_DIR)/arcade-lines"'
 
-test: arcade-lines
-	SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./arcade-lines --rules-test
-	SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./arcade-lines --selftest
+hd-assets:
+	python3 tools/build_hd_assets.py
 
 clean:
-	rm -f $(OBJ) $(DEPS) arcade-lines
-
--include $(DEPS)
+	rm -rf "$(BUILD_DIR)" src/*.o src/*.d arcade-lines
