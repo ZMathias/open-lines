@@ -194,13 +194,15 @@ std::string findDataDir(const std::string& cliData) {
     }
 
     const std::string base = exeBase();
-    std::vector<std::string> candidates = {
-        "./assets/original",
-        "../assets/original",
-    };
-    if (!base.empty()) {
-        candidates.push_back(joinPath(base, "assets/original"));
-        candidates.push_back(joinPath(base, "../assets/original"));
+    std::vector<std::string> candidates;
+    for (const char* pack : {"original", "hd_2x", "hd_4x"}) {
+        candidates.push_back(std::string("./assets/") + pack);
+        candidates.push_back(std::string("../assets/") + pack);
+        if (!base.empty()) {
+            candidates.push_back(joinPath(base, std::string("assets/") + pack));
+            candidates.push_back(joinPath(base, std::string("../assets/") + pack));
+            candidates.push_back(joinPath(base, std::string("../share/arcade-lines/assets/") + pack));
+        }
     }
     candidates.push_back("./resources/..");
 
@@ -263,6 +265,7 @@ std::vector<AssetPackInfo> discoverAssetPacks(const std::string& currentDataDir)
     if (!base.empty()) {
         addRoot(fs::path(base) / "assets");
         addRoot(fs::path(base) / "../assets");
+        addRoot(fs::path(base) / "../share/arcade-lines/assets");
     }
 
     std::vector<AssetPackInfo> packs;

@@ -54,8 +54,14 @@ else()
     target_compile_options(arcade-lines PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
+set(ARCADELINES_INSTALL_PACK "hd_2x" CACHE STRING "Asset pack bundled during install")
+
 install(TARGETS arcade-lines RUNTIME DESTINATION bin)
 install(DIRECTORY assets/fonts DESTINATION share/arcade-lines OPTIONAL)
+if(ARCADELINES_INSTALL_PACK AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/${ARCADELINES_INSTALL_PACK}")
+    install(DIRECTORY "assets/${ARCADELINES_INSTALL_PACK}" DESTINATION share/arcade-lines/assets)
+endif()
+install(FILES LICENSE README.md DESTINATION share/arcade-lines OPTIONAL)
 
 include(CTest)
 if(BUILD_TESTING)

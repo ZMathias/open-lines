@@ -1,6 +1,7 @@
-# Build output
+# Build / package output
 build/
 build-*/
+dist/
 out/
 *.o
 *.d
