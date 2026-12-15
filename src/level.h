@@ -35,10 +35,12 @@ struct LevelData {
     int multiplicatorProb = 0;
     int propellerProb = 0;
     int hourglassProb = 0;
+    int magnetProb = 0;
 };
 
 // Loads the eight original levels from dataDir/fpl_dec/*.xml or dataDir/fpl/*.fpl.
 // If neither is present, the built-in faithful parameter table is used.
 std::vector<LevelData> loadLevels(const std::string& dataDir, std::string* error = nullptr);
+LevelData defaultLevelData(int handle);
 
 std::string modeName(int handle);

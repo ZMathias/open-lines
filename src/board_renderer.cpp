@@ -179,12 +179,15 @@ void BoardRenderer::drawPiece(UiDraw& ui, const Assets& assets, const Piece& p,
     SDL_RenderTexture(renderer_, tex, &s->src, &dst);
 
     if (colorblind && scale >= 0.45f &&
-        (p.kind == PieceKind::Regular || p.kind == PieceKind::TwoColor)) {
+        (p.kind == PieceKind::Regular || p.kind == PieceKind::TwoColor ||
+         p.kind == PieceKind::Magnet)) {
         static const char* letters[9] = {"K", "B", "R", "W", "Y", "G", "O", "L", "P"};
         std::string letter;
         if (p.kind == PieceKind::TwoColor) {
             letter = std::string(letters[std::clamp(p.color, 0, 8)]) + "/" +
                      letters[std::clamp(p.color2, 0, 8)];
+        } else if (p.kind == PieceKind::Magnet) {
+            letter = "M";
         } else {
             letter = letters[std::clamp(p.color, 0, 8)];
         }

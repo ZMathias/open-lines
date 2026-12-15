@@ -58,6 +58,7 @@ enum class HintId {
     Multiplier,
     Propeller,
     Hourglass,
+    Magnet,
     Count
 };
 
@@ -69,12 +70,24 @@ struct CustomLevelConfig {
     int increaseNMoves = 10;       // 0..10000 (CSpinEdit9)
     int regularColors = 6;         // 6..9  (CSpinEdit10)
     int startUndo = 5;             // 0..10000 (CSpinEdit6)
+    int startTimeLeft = 0;         // 0..600 seconds (0 = untimed)
     int twoColorProb = 6;          // 0..10
     int jokerProb = 4;             // 0..10
     int multiplicatorProb = 1;     // 0..10
     int bucketProb = 1;            // 0..10
     int dynamiteProb = 4;          // 0..10
     int propellerProb = 3;         // 0..10
+    int hourglassProb = 0;         // 0..10
+    int magnetProb = 0;            // 0..10
+
+    bool enableTwoColor = true;
+    bool enableJoker = true;
+    bool enableMultiplicator = true;
+    bool enableBucket = true;
+    bool enableDynamite = true;
+    bool enablePropeller = true;
+    bool enableHourglass = false;
+    bool enableMagnet = false;
 
     void clamp() {
         startBalls = std::clamp(startBalls, 3, 70);
@@ -83,12 +96,70 @@ struct CustomLevelConfig {
         increaseNMoves = std::clamp(increaseNMoves, 0, 10000);
         regularColors = std::clamp(regularColors, 6, 9);
         startUndo = std::clamp(startUndo, 0, 10000);
+        startTimeLeft = std::clamp(startTimeLeft, 0, 600);
         twoColorProb = std::clamp(twoColorProb, 0, 10);
         jokerProb = std::clamp(jokerProb, 0, 10);
         multiplicatorProb = std::clamp(multiplicatorProb, 0, 10);
         bucketProb = std::clamp(bucketProb, 0, 10);
         dynamiteProb = std::clamp(dynamiteProb, 0, 10);
         propellerProb = std::clamp(propellerProb, 0, 10);
+        hourglassProb = std::clamp(hourglassProb, 0, 10);
+        magnetProb = std::clamp(magnetProb, 0, 10);
+    }
+
+    bool equals(const CustomLevelConfig& o) const {
+        return startBalls == o.startBalls &&
+               minimumRowSize == o.minimumRowSize &&
+               startNewBallsPerMove == o.startNewBallsPerMove &&
+               increaseNMoves == o.increaseNMoves &&
+               regularColors == o.regularColors &&
+               startUndo == o.startUndo &&
+               startTimeLeft == o.startTimeLeft &&
+               twoColorProb == o.twoColorProb &&
+               jokerProb == o.jokerProb &&
+               multiplicatorProb == o.multiplicatorProb &&
+               bucketProb == o.bucketProb &&
+               dynamiteProb == o.dynamiteProb &&
+               propellerProb == o.propellerProb &&
+               hourglassProb == o.hourglassProb &&
+               magnetProb == o.magnetProb &&
+               enableTwoColor == o.enableTwoColor &&
+               enableJoker == o.enableJoker &&
+               enableMultiplicator == o.enableMultiplicator &&
+               enableBucket == o.enableBucket &&
+               enableDynamite == o.enableDynamite &&
+               enablePropeller == o.enablePropeller &&
+               enableHourglass == o.enableHourglass &&
+               enableMagnet == o.enableMagnet;
+    }
+
+    static CustomLevelConfig fromLevelData(const LevelData& lvl) {
+        CustomLevelConfig cfg;
+        cfg.startBalls = lvl.startBalls;
+        cfg.minimumRowSize = lvl.minimumRowSize;
+        cfg.startNewBallsPerMove = lvl.startNewBallsPerMove;
+        cfg.increaseNMoves = lvl.increaseNMoves;
+        cfg.regularColors = lvl.regularColors;
+        cfg.startUndo = lvl.startUndo;
+        cfg.startTimeLeft = lvl.timeBased ? lvl.startTimeLeft : 0;
+        cfg.twoColorProb = lvl.twoColorProb;
+        cfg.jokerProb = lvl.jokerProb;
+        cfg.multiplicatorProb = lvl.multiplicatorProb;
+        cfg.bucketProb = lvl.bucketProb;
+        cfg.dynamiteProb = lvl.dynamiteProb;
+        cfg.propellerProb = lvl.propellerProb;
+        cfg.hourglassProb = lvl.hourglassProb;
+        cfg.magnetProb = lvl.magnetProb;
+        cfg.enableTwoColor = lvl.twoColorProb > 0;
+        cfg.enableJoker = lvl.jokerProb > 0;
+        cfg.enableMultiplicator = lvl.multiplicatorProb > 0;
+        cfg.enableBucket = lvl.bucketProb > 0;
+        cfg.enableDynamite = lvl.dynamiteProb > 0;
+        cfg.enablePropeller = lvl.propellerProb > 0;
+        cfg.enableHourglass = lvl.hourglassProb > 0;
+        cfg.enableMagnet = lvl.magnetProb > 0;
+        cfg.clamp();
+        return cfg;
     }
 
     LevelData toLevelData(const LevelData& base) const {
@@ -97,7 +168,7 @@ struct CustomLevelConfig {
         LevelData d = base;
         d.handle = 6;
         d.name = modeName(6);
-        d.timeBased = false;
+        d.timeBased = clamped.startTimeLeft > 0;
         d.startBalls = clamped.startBalls;
         d.minimumRowSize = clamped.minimumRowSize;
         d.regularColors = clamped.regularColors;
@@ -106,8 +177,8 @@ struct CustomLevelConfig {
         d.nextMoveNewBalls = clamped.startNewBallsPerMove;
         d.startUndo = clamped.startUndo;
         d.currentUndo = clamped.startUndo;
-        d.startTimeLeft = 0;
-        d.currentTimeLeft = 0;
+        d.startTimeLeft = clamped.startTimeLeft;
+        d.currentTimeLeft = clamped.startTimeLeft;
         d.increaseNMoves = clamped.increaseNMoves;
         if (clamped.increaseNMoves > 0) {
             d.stepsBallInc = std::max(0, clamped.increaseNMoves - 1);
@@ -120,13 +191,14 @@ struct CustomLevelConfig {
             d.startStepsToNextBallIncrease = 0;
             d.startNextStepsToNextBallIncrease = 0;
         }
-        d.twoColorProb = clamped.twoColorProb;
-        d.jokerProb = clamped.jokerProb;
-        d.multiplicatorProb = clamped.multiplicatorProb;
-        d.bucketProb = clamped.bucketProb;
-        d.dynamiteProb = clamped.dynamiteProb;
-        d.propellerProb = clamped.propellerProb;
-        d.hourglassProb = 0;
+        d.twoColorProb = clamped.enableTwoColor ? clamped.twoColorProb : 0;
+        d.jokerProb = clamped.enableJoker ? clamped.jokerProb : 0;
+        d.multiplicatorProb = clamped.enableMultiplicator ? clamped.multiplicatorProb : 0;
+        d.bucketProb = clamped.enableBucket ? clamped.bucketProb : 0;
+        d.dynamiteProb = clamped.enableDynamite ? clamped.dynamiteProb : 0;
+        d.propellerProb = clamped.enablePropeller ? clamped.propellerProb : 0;
+        d.hourglassProb = clamped.enableHourglass ? clamped.hourglassProb : 0;
+        d.magnetProb = clamped.enableMagnet ? clamped.magnetProb : 0;
         return d;
     }
 };

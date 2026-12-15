@@ -406,6 +406,7 @@ bool loadSettings(const std::string& prefPath, UserSettings& out, int& selectedL
         return false;
     }
 
+    bool seenEnableFlags = false;
     std::string line;
     while (std::getline(f, line)) {
         stripTrailingCR(line);
@@ -436,12 +437,33 @@ bool loadSettings(const std::string& prefPath, UserSettings& out, int& selectedL
         else if (k == "custom_inc_moves") parseInt(v, out.custom.increaseNMoves);
         else if (k == "custom_colors") parseInt(v, out.custom.regularColors);
         else if (k == "custom_undo") parseInt(v, out.custom.startUndo);
+        else if (k == "custom_time_limit") parseInt(v, out.custom.startTimeLeft);
         else if (k == "custom_twocolor") parseInt(v, out.custom.twoColorProb);
         else if (k == "custom_joker") parseInt(v, out.custom.jokerProb);
         else if (k == "custom_multi") parseInt(v, out.custom.multiplicatorProb);
         else if (k == "custom_bucket") parseInt(v, out.custom.bucketProb);
         else if (k == "custom_dynamite") parseInt(v, out.custom.dynamiteProb);
         else if (k == "custom_propeller") parseInt(v, out.custom.propellerProb);
+        else if (k == "custom_hourglass") parseInt(v, out.custom.hourglassProb);
+        else if (k == "custom_magnet") parseInt(v, out.custom.magnetProb);
+        else if (k == "custom_en_twocolor") { parseBool(v, out.custom.enableTwoColor); seenEnableFlags = true; }
+        else if (k == "custom_en_joker") { parseBool(v, out.custom.enableJoker); seenEnableFlags = true; }
+        else if (k == "custom_en_multi") { parseBool(v, out.custom.enableMultiplicator); seenEnableFlags = true; }
+        else if (k == "custom_en_bucket") { parseBool(v, out.custom.enableBucket); seenEnableFlags = true; }
+        else if (k == "custom_en_dynamite") { parseBool(v, out.custom.enableDynamite); seenEnableFlags = true; }
+        else if (k == "custom_en_propeller") { parseBool(v, out.custom.enablePropeller); seenEnableFlags = true; }
+        else if (k == "custom_en_hourglass") { parseBool(v, out.custom.enableHourglass); seenEnableFlags = true; }
+        else if (k == "custom_en_magnet") { parseBool(v, out.custom.enableMagnet); seenEnableFlags = true; }
+    }
+    if (!seenEnableFlags) {
+        out.custom.enableTwoColor = out.custom.twoColorProb > 0;
+        out.custom.enableJoker = out.custom.jokerProb > 0;
+        out.custom.enableMultiplicator = out.custom.multiplicatorProb > 0;
+        out.custom.enableBucket = out.custom.bucketProb > 0;
+        out.custom.enableDynamite = out.custom.dynamiteProb > 0;
+        out.custom.enablePropeller = out.custom.propellerProb > 0;
+        out.custom.enableHourglass = out.custom.hourglassProb > 0;
+        out.custom.enableMagnet = out.custom.magnetProb > 0;
     }
 
     clampSettings(out, selectedLevel);
@@ -478,12 +500,23 @@ bool saveSettings(const std::string& prefPath, const UserSettings& settings, int
     f << "custom_inc_moves=" << clean.custom.increaseNMoves << '\n';
     f << "custom_colors=" << clean.custom.regularColors << '\n';
     f << "custom_undo=" << clean.custom.startUndo << '\n';
+    f << "custom_time_limit=" << clean.custom.startTimeLeft << '\n';
     f << "custom_twocolor=" << clean.custom.twoColorProb << '\n';
     f << "custom_joker=" << clean.custom.jokerProb << '\n';
     f << "custom_multi=" << clean.custom.multiplicatorProb << '\n';
     f << "custom_bucket=" << clean.custom.bucketProb << '\n';
     f << "custom_dynamite=" << clean.custom.dynamiteProb << '\n';
     f << "custom_propeller=" << clean.custom.propellerProb << '\n';
+    f << "custom_hourglass=" << clean.custom.hourglassProb << '\n';
+    f << "custom_magnet=" << clean.custom.magnetProb << '\n';
+    f << "custom_en_twocolor=" << (clean.custom.enableTwoColor ? 1 : 0) << '\n';
+    f << "custom_en_joker=" << (clean.custom.enableJoker ? 1 : 0) << '\n';
+    f << "custom_en_multi=" << (clean.custom.enableMultiplicator ? 1 : 0) << '\n';
+    f << "custom_en_bucket=" << (clean.custom.enableBucket ? 1 : 0) << '\n';
+    f << "custom_en_dynamite=" << (clean.custom.enableDynamite ? 1 : 0) << '\n';
+    f << "custom_en_propeller=" << (clean.custom.enablePropeller ? 1 : 0) << '\n';
+    f << "custom_en_hourglass=" << (clean.custom.enableHourglass ? 1 : 0) << '\n';
+    f << "custom_en_magnet=" << (clean.custom.enableMagnet ? 1 : 0) << '\n';
 
     return writeFileAtomically(joinPath(prefPath, "settings.txt"), f.str());
 }
@@ -703,7 +736,9 @@ bool saveSession(const std::string& prefPath, const Game& game, int selectedLeve
           << lv.regularColors << ' ' << lv.startUndo << ' '
           << lv.twoColorProb << ' ' << lv.jokerProb << ' '
           << lv.multiplicatorProb << ' ' << lv.bucketProb << ' '
-          << lv.dynamiteProb << ' ' << lv.propellerProb << '\n';
+          << lv.dynamiteProb << ' ' << lv.propellerProb << ' '
+          << lv.hourglassProb << ' ' << lv.magnetProb << ' '
+          << (lv.timeBased ? lv.startTimeLeft : 0) << '\n';
     }
     if (!game.saveState(f)) return false;
 
@@ -796,6 +831,20 @@ bool loadSession(const std::string& prefPath, Game& game, int& selectedLevel,
                         parsedCustom.twoColorProb >> parsedCustom.jokerProb >>
                         parsedCustom.multiplicatorProb >> parsedCustom.bucketProb >>
                         parsedCustom.dynamiteProb >> parsedCustom.propellerProb) {
+                        if (!(cs >> parsedCustom.hourglassProb >> parsedCustom.magnetProb >>
+                              parsedCustom.startTimeLeft)) {
+                            parsedCustom.hourglassProb = 0;
+                            parsedCustom.magnetProb = 0;
+                            parsedCustom.startTimeLeft = 0;
+                        }
+                        parsedCustom.enableTwoColor = parsedCustom.twoColorProb > 0;
+                        parsedCustom.enableJoker = parsedCustom.jokerProb > 0;
+                        parsedCustom.enableMultiplicator = parsedCustom.multiplicatorProb > 0;
+                        parsedCustom.enableBucket = parsedCustom.bucketProb > 0;
+                        parsedCustom.enableDynamite = parsedCustom.dynamiteProb > 0;
+                        parsedCustom.enablePropeller = parsedCustom.propellerProb > 0;
+                        parsedCustom.enableHourglass = parsedCustom.hourglassProb > 0;
+                        parsedCustom.enableMagnet = parsedCustom.magnetProb > 0;
                         parsedCustom.clamp();
                         savedCustom = parsedCustom;
                         hasSavedCustom = true;

@@ -45,6 +45,7 @@ struct Piece {
     int color = -1;
     int color2 = -1;
     int mult = 1;
+    int handle = 0;
 
     bool empty() const { return kind == PieceKind::Empty; }
     bool movable() const { return !empty() && kind != PieceKind::Propeller; }
@@ -88,7 +89,7 @@ struct PropellerPush {
 
 class Game {
 public:
-    enum class Event { Move, Spawn, Clear, Explosion, Combo, Propeller, Hourglass, PaintBucket, Invalid, GameOver, TimeoutWarning };
+    enum class Event { Move, Spawn, Clear, Explosion, Combo, Propeller, Magnet, Hourglass, PaintBucket, Invalid, GameOver, TimeoutWarning };
     enum class TurnPhase {
         Idle,
         PostMoveDissolve,
@@ -208,6 +209,7 @@ private:
 
     static int maxInstancesOnBoard(PieceKind kind);
     int countOnBoard(const Piece& p) const;
+    int allocateRandomHandle();
     Piece spawnPiece();
     void fillPreview(int count);
     bool bfsReach(int fx, int fy, int tx, int ty) const;
@@ -233,6 +235,7 @@ private:
     void endMoveStatistics();
     void paintBucketSetState(const Cell& cell);
     bool propellerProcessAction(const Cell& f);
+    bool magnetProcessAction(const Cell& f);
     int getMostFrequentColor(const std::vector<Cell>& cells) const;
     int randomBallColor();
     void addExplosion(int x, int y);

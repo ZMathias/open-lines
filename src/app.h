@@ -163,7 +163,6 @@ private:
     int comboDisplay_ = 0;
     float comboIn_ = 1.0f;
     float comboOut_ = 0.0f;
-    uint32_t nextSeed_ = 1;
 
     std::string dataDir_;
     std::vector<AssetPackInfo> assetPacks_;

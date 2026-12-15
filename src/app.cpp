@@ -131,9 +131,11 @@ bool App::init(const std::string& cliData, bool fullscreen, bool mute,
     }
 
     applySettings();
-    nextSeed_ = (cliSeed_ != 0)
+    // Match 0x00493f84: seed the PRNG once at process startup rather than per game.
+    const uint32_t initSeed = (cliSeed_ != 0)
         ? cliSeed_
         : (uint32_t(std::time(nullptr)) ^ uint32_t(SDL_GetTicks()));
+    game_.setSeed(initSeed);
 
     if (!levels_.empty()) {
         if (!ephemeral_ && settings_.autosave &&
@@ -491,9 +493,6 @@ void App::startGame(int index) {
     sessionDirty_ = false;
     selectedLevel_ = std::clamp(index, 0, int(levels_.size()) - 1);
 
-    game_.setSeed(nextSeed_);
-    nextSeed_ = nextSeed_ * 1664525u + 1013904223u;
-
     LevelData cfg = levels_[size_t(selectedLevel_)];
     if (cfg.handle == 6) {
         cfg = settings_.custom.toLevelData(cfg);
@@ -609,6 +608,9 @@ void App::handleGameEvents() {
             break;
         case Game::Event::Propeller:
             audio_.play("fan", 0.85f);
+            break;
+        case Game::Event::Magnet:
+            audio_.play("fan", 0.72f);
             break;
         case Game::Event::Hourglass:
             audio_.play("hourglass", 0.85f);
@@ -2620,6 +2622,135 @@ int App::rulesTest() {
         }
     }
 
+    // Authentic RNG continuity, GetRandomFreeHandle parity, Magnet joker, and Custom presets/tickboxes.
+    {
+        // 1. Consecutive Game::start calls advance RNG continuously without reseeding.
+        LevelData regLvl = base();
+        regLvl.startBalls = 5;
+        Game gSeq;
+        gSeq.setSeed(54321);
+        gSeq.start(regLvl);
+        auto gameSig = [](const Game& g, bool& handlesValid) {
+            std::string sig;
+            for (const Piece& p : g.preview()) {
+                if (p.handle < 250 || p.handle >= 1999) handlesValid = false;
+                sig += char('0' + int(p.kind));
+                sig += ':';
+                sig += std::to_string(p.color);
+                sig += ',';
+            }
+            sig += '|';
+            for (int y = 0; y < Game::N; ++y) {
+                for (int x = 0; x < Game::N; ++x) {
+                    const Piece& bp = g.at(x, y);
+                    sig += char('0' + int(bp.kind));
+                    if (!bp.empty() && (bp.handle < 250 || bp.handle >= 1999)) handlesValid = false;
+                }
+            }
+            return sig;
+        };
+        bool handles1 = !gSeq.preview().empty();
+        const std::string firstSig = gameSig(gSeq, handles1);
+        check(handles1, "GetRandomFreeHandle assigns handles in [250, 1998]");
+        gSeq.start(regLvl);
+        bool handles2 = !gSeq.preview().empty();
+        const std::string secondSig = gameSig(gSeq, handles2);
+        check(handles2 && secondSig != firstSig,
+              "StartNewGame continues RNG sequence without reseeding");
+
+        // 2. Magnet piece rules: movable wildcard, board cap = 2, cardinal ray pull + match clear.
+        Piece mag = kind(PieceKind::Magnet);
+        check(mag.movable() && mag.wildcard(), "Magnet is movable and wildcard");
+
+        LevelData ml = base();
+        ml.startBalls = 0;
+        ml.startNewBallsPerMove = 3;
+        ml.magnetProb = 100;
+        Game gMag;
+        gMag.setSeed(101);
+        gMag.start(ml);
+        gMag.debugClearBoard();
+        gMag.debugSet(0, 0, mag);
+        gMag.debugSet(1, 0, mag);
+        gMag.debugSet(8, 8, reg(1));
+        check(gMag.move(8, 8, 8, 7), "move with 2 Magnets on board accepted");
+        gMag.updateAnimations(1.0f);
+        gMag.updateAnimations(1.0f);
+        int magBoard = 0;
+        for (int y = 0; y < Game::N; ++y) {
+            for (int x = 0; x < Game::N; ++x) {
+                if (gMag.at(x, y).kind == PieceKind::Magnet) ++magBoard;
+            }
+        }
+        int magPreview = 0;
+        for (const Piece& p : gMag.preview()) {
+            if (p.kind == PieceKind::Magnet) ++magPreview;
+        }
+        check(magBoard >= 2 && magPreview == 0, "Magnet cap blocks new Magnet rolls when >= 2 on board");
+
+        // Magnet pulls nearest ball along N/S/W/E ray across open gap and dissolves completed line.
+        LevelData ml2 = base();
+        ml2.startBalls = 0;
+        ml2.startNewBallsPerMove = 0;
+        Game gPull;
+        gPull.start(ml2);
+        gPull.debugClearBoard();
+        // Put 3 red balls at (4,0), (4,1), (4,2), a red ball to pull at (4,7), and red/anchor at (4,8).
+        // Move Magnet from (0,4) to (4,4): post-move magnet pulls (4,7) up to (4,5)? Wait:
+        // Put red balls at (4,1),(4,2),(4,3),(4,6) and blue at (8,8), move Magnet to (4,4):
+        // North (4,3) is already adjacent -> skips; South skips (4,5) empty -> pulls (4,6) to (4,5)!
+        // Resulting vertical column: (4,1),(4,2),(4,3),(4,4=Magnet),(4,5=red) = 5-in-a-row!
+        gPull.debugSet(4, 1, reg(2));
+        gPull.debugSet(4, 2, reg(2));
+        gPull.debugSet(4, 3, reg(2));
+        gPull.debugSet(4, 6, reg(2));
+        gPull.debugSet(0, 4, mag);
+        gPull.debugSet(8, 8, reg(1));
+        gPull.takeEvents();
+        check(gPull.move(0, 4, 4, 4), "Magnet can move cleanly across open path");
+        gPull.updateAnimations(1.0f);
+        gPull.updateAnimations(1.0f);
+        bool sawMagnetEv = false;
+        for (Game::Event ev : gPull.takeEvents()) {
+            if (ev == Game::Event::Magnet) sawMagnetEv = true;
+        }
+        check(sawMagnetEv, "Magnet emits Event::Magnet on pull");
+        check(gPull.at(4, 6).empty() && gPull.at(4, 5).empty() && gPull.at(4, 4).empty() &&
+                  gPull.score() > 0,
+              "Magnet pulls remote ball adjacent and completes/dissolves 5-ball line");
+
+        // 3. CustomLevelConfig presets, tickboxes, and settings round-trip.
+        const LevelData timePreset = defaultLevelData(7);
+        CustomLevelConfig cfg = CustomLevelConfig::fromLevelData(timePreset);
+        check(cfg.startTimeLeft == 150 && cfg.enableHourglass && cfg.hourglassProb == 10 &&
+                  !cfg.enableMagnet && cfg.magnetProb == 0,
+              "CustomLevelConfig::fromLevelData loads Time Based preset fields");
+        cfg.enablePropeller = false;
+        cfg.propellerProb = 5;
+        cfg.enableMagnet = true;
+        cfg.magnetProb = 7;
+        const LevelData applied = cfg.toLevelData(defaultLevelData(6));
+        check(applied.timeBased && applied.startTimeLeft == 150 &&
+                  applied.propellerProb == 0 && applied.magnetProb == 7,
+              "CustomLevelConfig::toLevelData honors tickboxes and time limit");
+
+        const std::string tmpDir = "/tmp/al_rules_test_prefs";
+        Persistence::clearSession(tmpDir);
+        UserSettings sOut;
+        sOut.custom = cfg;
+        int lvlOut = 6;
+        check(Persistence::saveSettings(tmpDir, sOut, lvlOut), "saveSettings writes custom tickboxes");
+        UserSettings sIn;
+        int lvlIn = 2;
+        check(Persistence::loadSettings(tmpDir, sIn, lvlIn), "loadSettings reads custom tickboxes");
+        check(!sIn.custom.enablePropeller && sIn.custom.propellerProb == 5 &&
+                  sIn.custom.enableMagnet && sIn.custom.magnetProb == 7 &&
+                  sIn.custom.startTimeLeft == 150 && sIn.custom.enableHourglass,
+              "CustomLevelConfig tickboxes and remembered weights round-trip cleanly");
+        std::error_code ec;
+        std::filesystem::remove_all(tmpDir, ec);
+    }
+
     if (failures == 0) std::printf("rules-test OK\n");
     return failures == 0 ? 0 : 1;
 }
@@ -2700,7 +2831,7 @@ int App::selfTest() {
 int App::screenshot(const std::string& path, int mode, uint32_t seed, int moves,
                     const std::string& screen) {
     persistOnExit_ = false;
-    nextSeed_ = seed ? seed : 1;
+    game_.setSeed(seed ? seed : 1);
     uiMouseX_ = -1000.0f;
     uiMouseY_ = -1000.0f;
     hasBoardHover_ = false;
@@ -2786,12 +2917,24 @@ int App::screenshot(const std::string& path, int mode, uint32_t seed, int moves,
         startGame(modeIdx);
         game_.updateAnimations(2.0f);
         setScreen(Screen::About);
-    } else if (screen == "hint") {
+    } else if (screen == "hint" || screen == "hint-magnet") {
         startGame(modeIdx);
         game_.updateAnimations(2.0f);
-        hints_.openExplicit(HintId::Joker);
+        hints_.openExplicit(screen == "hint-magnet" ? HintId::Magnet : HintId::Joker);
         dialogs_.setHintDontShowAgain(false);
         setScreen(Screen::Hint);
+    } else if (screen == "magnet") {
+        startGame(modeIdx);
+        game_.debugClearBoard();
+        Piece mag; mag.kind = PieceKind::Magnet;
+        Piece red; red.kind = PieceKind::Regular; red.color = 2;
+        Piece blue; blue.kind = PieceKind::Regular; blue.color = 1;
+        game_.debugSet(4, 4, mag);
+        game_.debugSet(4, 1, red);
+        game_.debugSet(1, 4, blue);
+        game_.debugSet(7, 4, red);
+        selectedX_ = 4; selectedY_ = 4;
+        setScreen(Screen::Game);
     } else if (screen == "nameentry") {
         startGame(modeIdx);
         game_.updateAnimations(2.0f);

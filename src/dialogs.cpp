@@ -28,23 +28,60 @@ struct StepperSpec {
     int CustomLevelConfig::* field;
 };
 
-constexpr std::array<StepperSpec, 6> kRuleSteppers = {{
+struct WeightStepperSpec {
+    const char* label;
+    int minVal;
+    int maxVal;
+    int step;
+    int CustomLevelConfig::* field;
+    bool CustomLevelConfig::* enableField;
+};
+
+struct CustomPresetSpec {
+    int handle;
+    const char* label;
+};
+
+constexpr std::array<StepperSpec, 7> kRuleSteppers = {{
     {"Start Balls", 3, 70, 1, &CustomLevelConfig::startBalls},
     {"Min Row Size", 4, 9, 1, &CustomLevelConfig::minimumRowSize},
     {"New Balls/Move", 2, 6, 1, &CustomLevelConfig::startNewBallsPerMove},
     {"Inc Every N Moves", 0, 10000, 1, &CustomLevelConfig::increaseNMoves},
     {"Colors", 6, 9, 1, &CustomLevelConfig::regularColors},
     {"Undo Limit", 0, 10000, 1, &CustomLevelConfig::startUndo},
+    {"Time Limit (s)", 0, 600, 15, &CustomLevelConfig::startTimeLeft},
 }};
 
-constexpr std::array<StepperSpec, 6> kWeightSteppers = {{
-    {"Two-Color", 0, 10, 1, &CustomLevelConfig::twoColorProb},
-    {"Joker", 0, 10, 1, &CustomLevelConfig::jokerProb},
-    {"Multiplier", 0, 10, 1, &CustomLevelConfig::multiplicatorProb},
-    {"Paint Bucket", 0, 10, 1, &CustomLevelConfig::bucketProb},
-    {"Dynamite", 0, 10, 1, &CustomLevelConfig::dynamiteProb},
-    {"Propeller", 0, 10, 1, &CustomLevelConfig::propellerProb},
+constexpr std::array<WeightStepperSpec, 8> kWeightSteppers = {{
+    {"Two-Color", 0, 10, 1, &CustomLevelConfig::twoColorProb, &CustomLevelConfig::enableTwoColor},
+    {"Joker", 0, 10, 1, &CustomLevelConfig::jokerProb, &CustomLevelConfig::enableJoker},
+    {"Multiplier", 0, 10, 1, &CustomLevelConfig::multiplicatorProb, &CustomLevelConfig::enableMultiplicator},
+    {"Paint Bucket", 0, 10, 1, &CustomLevelConfig::bucketProb, &CustomLevelConfig::enableBucket},
+    {"Dynamite", 0, 10, 1, &CustomLevelConfig::dynamiteProb, &CustomLevelConfig::enableDynamite},
+    {"Propeller", 0, 10, 1, &CustomLevelConfig::propellerProb, &CustomLevelConfig::enablePropeller},
+    {"Hourglass", 0, 10, 1, &CustomLevelConfig::hourglassProb, &CustomLevelConfig::enableHourglass},
+    {"Magnet", 0, 10, 1, &CustomLevelConfig::magnetProb, &CustomLevelConfig::enableMagnet},
 }};
+
+constexpr std::array<CustomPresetSpec, 8> kCustomPresets = {{
+    {0, "Kids"},
+    {1, "Easy"},
+    {2, "Regular"},
+    {5, "Reg. Lite"},
+    {3, "Difficult"},
+    {4, "Pro"},
+    {6, "Default"},
+    {7, "Time Based"},
+}};
+
+LevelData resolvePresetLevel(const DialogViewData& data, int handle) {
+    if (data.levels) {
+        for (const LevelData& lvl : *data.levels) {
+            if (lvl.handle == handle) return lvl;
+        }
+    }
+    return defaultLevelData(handle);
+}
 
 std::string currentMonthString() {
     const std::time_t now = std::time(nullptr);
@@ -527,12 +564,19 @@ struct CustomModeLayout {
     float pad = 16.0f;
     float headerH = 48.0f;
     bool compact = false;
+    SDL_FRect presetLabel{};
+    SDL_FRect presetPills[8]{};
     SDL_FRect leftCol{};
     SDL_FRect rightCol{};
-    SDL_FRect minusBtn[12]{};
-    SDL_FRect valueBox[12]{};
-    SDL_FRect plusBtn[12]{};
-    SDL_FRect rowRect[12]{};
+    SDL_FRect ruleRow[7]{};
+    SDL_FRect ruleMinus[7]{};
+    SDL_FRect ruleBox[7]{};
+    SDL_FRect rulePlus[7]{};
+    SDL_FRect weightRow[8]{};
+    SDL_FRect checkBtn[8]{};
+    SDL_FRect weightMinus[8]{};
+    SDL_FRect weightBox[8]{};
+    SDL_FRect weightPlus[8]{};
     SDL_FRect resetBtn{};
     SDL_FRect cancelBtn{};
     SDL_FRect applyBtn{};
@@ -540,12 +584,45 @@ struct CustomModeLayout {
 
 CustomModeLayout makeCustomModeLayout(int viewW, int viewH) {
     CustomModeLayout l;
-    l.panel = makeCardRect(840.0f, 560.0f, viewW, viewH);
+    l.panel = makeCardRect(880.0f, 610.0f, viewW, viewH);
     l.compact = (l.panel.w < 640.0f || l.panel.h < 480.0f);
-    l.pad = l.compact ? 12.0f : 20.0f;
-    l.headerH = l.compact ? 40.0f : 52.0f;
+    l.pad = l.compact ? 12.0f : 18.0f;
+    l.headerH = l.compact ? 38.0f : 48.0f;
 
-    const float btnH = l.compact ? 30.0f : 36.0f;
+    const float innerW = l.panel.w - l.pad * 2.0f;
+    const float presetY = l.panel.y + l.headerH + (l.compact ? 6.0f : 8.0f);
+    const float pillH = l.compact ? 22.0f : 26.0f;
+    const float pillGapX = l.compact ? 4.0f : 6.0f;
+    float presetEndY = presetY;
+    if (l.compact) {
+        const float pillGapY = 4.0f;
+        const float pillW = (innerW - pillGapX * 3.0f) / 4.0f;
+        for (int i = 0; i < 8; ++i) {
+            const int r = i / 4;
+            const int c = i % 4;
+            l.presetPills[i] = SDL_FRect{
+                l.panel.x + l.pad + float(c) * (pillW + pillGapX),
+                presetY + float(r) * (pillH + pillGapY),
+                pillW, pillH
+            };
+        }
+        presetEndY = presetY + pillH * 2.0f + pillGapY;
+    } else {
+        const float lblW = 62.0f;
+        l.presetLabel = SDL_FRect{l.panel.x + l.pad, presetY, lblW, pillH};
+        const float pillsX = l.panel.x + l.pad + lblW + 6.0f;
+        const float pillsAvailW = innerW - lblW - 6.0f;
+        const float pillW = (pillsAvailW - pillGapX * 7.0f) / 8.0f;
+        for (int i = 0; i < 8; ++i) {
+            l.presetPills[i] = SDL_FRect{
+                pillsX + float(i) * (pillW + pillGapX),
+                presetY, pillW, pillH
+            };
+        }
+        presetEndY = presetY + pillH;
+    }
+
+    const float btnH = l.compact ? 28.0f : 34.0f;
     const float footerY = l.panel.y + l.panel.h - l.pad - btnH;
     l.resetBtn = SDL_FRect{l.panel.x + l.pad, footerY,
                            l.compact ? 116.0f : 142.0f, btnH};
@@ -554,39 +631,50 @@ CustomModeLayout makeCustomModeLayout(int viewW, int viewH) {
     l.cancelBtn = SDL_FRect{l.applyBtn.x - 8.0f - (l.compact ? 84.0f : 102.0f),
                             footerY, l.compact ? 84.0f : 102.0f, btnH};
 
-    const float bodyY = l.panel.y + l.headerH + (l.compact ? 8.0f : 12.0f);
-    const float bodyH = std::max(140.0f, footerY - (l.compact ? 8.0f : 12.0f) - bodyY);
-    const float colGap = l.compact ? 10.0f : 16.0f;
-    const float colW = (l.panel.w - l.pad * 2.0f - colGap) * 0.5f;
+    const float bodyY = presetEndY + (l.compact ? 8.0f : 10.0f);
+    const float bodyH = std::max(140.0f, footerY - (l.compact ? 8.0f : 10.0f) - bodyY);
+    const float colGap = l.compact ? 10.0f : 14.0f;
+    const float colW = (innerW - colGap) * 0.5f;
     l.leftCol = SDL_FRect{l.panel.x + l.pad, bodyY, colW, bodyH};
     l.rightCol = SDL_FRect{l.leftCol.x + colW + colGap, bodyY, colW, bodyH};
 
-    const float colHeaderH = l.compact ? 26.0f : 34.0f;
+    const float colHeaderH = l.compact ? 24.0f : 32.0f;
     const float colPad = l.compact ? 8.0f : 12.0f;
     const float rowsTop = bodyY + colHeaderH + (l.compact ? 4.0f : 6.0f);
-    const float rowsH = std::max(60.0f, bodyH - colHeaderH - (l.compact ? 10.0f : 16.0f));
-    const float rowStep = rowsH / 6.0f;
-    const float rowH = std::min(l.compact ? 38.0f : 48.0f, rowStep - 4.0f);
+    const float rowsH = std::max(60.0f, bodyH - colHeaderH - (l.compact ? 8.0f : 12.0f));
 
-    const float stepBtnW = l.compact ? 22.0f : 28.0f;
-    const float valBoxW = l.compact ? 44.0f : 56.0f;
-    const float stepBtnH = std::min(rowH - 6.0f, l.compact ? 24.0f : 28.0f);
+    const float stepBtnW = l.compact ? 22.0f : 26.0f;
+    const float valBoxW = l.compact ? 44.0f : 52.0f;
     const float stepGap = 3.0f;
 
-    for (int side = 0; side < 2; ++side) {
-        const SDL_FRect& col = (side == 0) ? l.leftCol : l.rightCol;
-        for (int r = 0; r < 6; ++r) {
-            const int idx = side * 6 + r;
-            const float ry = rowsTop + float(r) * rowStep;
-            const SDL_FRect rr{col.x + colPad, ry, col.w - colPad * 2.0f, rowH};
-            l.rowRect[idx] = rr;
+    const float ruleStep = rowsH / 7.0f;
+    const float ruleRowH = std::min(l.compact ? 34.0f : 44.0f, ruleStep - 3.0f);
+    const float ruleBtnH = std::min(ruleRowH - 6.0f, l.compact ? 22.0f : 26.0f);
+    for (int r = 0; r < 7; ++r) {
+        const float ry = rowsTop + float(r) * ruleStep;
+        const SDL_FRect rr{l.leftCol.x + colPad, ry, l.leftCol.w - colPad * 2.0f, ruleRowH};
+        l.ruleRow[r] = rr;
+        const float sy = rr.y + (rr.h - ruleBtnH) * 0.5f;
+        const float rightX = rr.x + rr.w - 4.0f;
+        l.rulePlus[r] = SDL_FRect{rightX - stepBtnW, sy, stepBtnW, ruleBtnH};
+        l.ruleBox[r] = SDL_FRect{l.rulePlus[r].x - stepGap - valBoxW, sy, valBoxW, ruleBtnH};
+        l.ruleMinus[r] = SDL_FRect{l.ruleBox[r].x - stepGap - stepBtnW, sy, stepBtnW, ruleBtnH};
+    }
 
-            const float sy = rr.y + (rr.h - stepBtnH) * 0.5f;
-            const float rightX = rr.x + rr.w - 4.0f;
-            l.plusBtn[idx] = SDL_FRect{rightX - stepBtnW, sy, stepBtnW, stepBtnH};
-            l.valueBox[idx] = SDL_FRect{l.plusBtn[idx].x - stepGap - valBoxW, sy, valBoxW, stepBtnH};
-            l.minusBtn[idx] = SDL_FRect{l.valueBox[idx].x - stepGap - stepBtnW, sy, stepBtnW, stepBtnH};
-        }
+    const float weightStep = rowsH / 8.0f;
+    const float weightRowH = std::min(l.compact ? 30.0f : 40.0f, weightStep - 3.0f);
+    const float weightBtnH = std::min(weightRowH - 4.0f, l.compact ? 22.0f : 25.0f);
+    for (int r = 0; r < 8; ++r) {
+        const float ry = rowsTop + float(r) * weightStep;
+        const SDL_FRect rr{l.rightCol.x + colPad, ry, l.rightCol.w - colPad * 2.0f, weightRowH};
+        l.weightRow[r] = rr;
+        const float sy = rr.y + (rr.h - weightBtnH) * 0.5f;
+        const float rightX = rr.x + rr.w - 4.0f;
+        l.weightPlus[r] = SDL_FRect{rightX - stepBtnW, sy, stepBtnW, weightBtnH};
+        l.weightBox[r] = SDL_FRect{l.weightPlus[r].x - stepGap - valBoxW, sy, valBoxW, weightBtnH};
+        l.weightMinus[r] = SDL_FRect{l.weightBox[r].x - stepGap - stepBtnW, sy, stepBtnW, weightBtnH};
+        l.checkBtn[r] = SDL_FRect{rr.x + 4.0f, rr.y,
+                                  std::max(40.0f, l.weightMinus[r].x - rr.x - 10.0f), rr.h};
     }
     return l;
 }
@@ -1420,14 +1508,33 @@ void drawGameOverScreen(UiDraw& ui, const Assets& assets, int viewW, int viewH,
 }
 
 void drawCustomModeScreen(UiDraw& ui, int viewW, int viewH,
-                          float mx, float my, const CustomLevelConfig& cfg) {
+                          float mx, float my, const DialogViewData& data,
+                          const CustomLevelConfig& cfg) {
     const CustomModeLayout l = makeCustomModeLayout(viewW, viewH);
     ui.drawCardPanel(l.panel.x, l.panel.y, l.panel.w, l.panel.h);
 
     drawHeaderBand(ui, l.panel, l.headerH, "Adjust Custom Game Mode",
                    l.compact ? 16 : 20,
-                   l.compact ? "" : "Configure board rules and special ball probabilities (Shift for x5 step).",
+                   l.compact ? "" : "Load a preset or customize rules, jokers, and weights (Shift for x5 step).",
                    11, 0.0f, l.pad);
+
+    if (!l.compact) {
+        const int pLblSz = 12;
+        ui.drawText("Presets:", l.presetLabel.x,
+                    l.presetLabel.y + (l.presetLabel.h - ui.lineHeight(pLblSz)) * 0.5f,
+                    pLblSz, kSubtitleColor);
+    }
+    const int pillSz = l.compact ? 9 : 11;
+    for (int i = 0; i < 8; ++i) {
+        const CustomPresetSpec& ps = kCustomPresets[size_t(i)];
+        const CustomLevelConfig presetCfg = CustomLevelConfig::fromLevelData(
+            resolvePresetLevel(data, ps.handle));
+        const bool active = cfg.equals(presetCfg);
+        int fitSz = pillSz;
+        while (fitSz > 8 && ui.textWidth(ps.label, fitSz) > l.presetPills[i].w - 8.0f) --fitSz;
+        ui.drawModernTab(l.presetPills[i], ps.label, fitSz, active,
+                         pointInRect(mx, my, l.presetPills[i]));
+    }
 
     drawSubPanel(ui, l.leftCol);
     drawSubPanel(ui, l.rightCol);
@@ -1435,12 +1542,12 @@ void drawCustomModeScreen(UiDraw& ui, int viewW, int viewH,
     const float colPad = l.compact ? 8.0f : 12.0f;
     const int secSz = l.compact ? 12 : 14;
     ui.drawText("Board Rules", l.leftCol.x + colPad,
-                l.leftCol.y + (l.compact ? 6.0f : 9.0f), secSz, kAccentColor);
-    ui.drawText("Special Weights (0-10)", l.rightCol.x + colPad,
-                l.rightCol.y + (l.compact ? 6.0f : 9.0f), secSz, kAccentColor);
+                l.leftCol.y + (l.compact ? 5.0f : 8.0f), secSz, kAccentColor);
+    ui.drawText("Jokers & Weights (0-10)", l.rightCol.x + colPad,
+                l.rightCol.y + (l.compact ? 5.0f : 8.0f), secSz, kAccentColor);
 
     if (SDL_Renderer* ren = ui.renderer()) {
-        const float divY = l.leftCol.y + (l.compact ? 25.0f : 33.0f);
+        const float divY = l.leftCol.y + (l.compact ? 23.0f : 31.0f);
         SDL_SetRenderDrawColor(ren, kDividerColor.r, kDividerColor.g, kDividerColor.b, 120);
         SDL_RenderLine(ren, l.leftCol.x + colPad, divY,
                        l.leftCol.x + l.leftCol.w - colPad, divY);
@@ -1452,42 +1559,76 @@ void drawCustomModeScreen(UiDraw& ui, int viewW, int viewH,
     const int valSz = l.compact ? 11 : 13;
     const int stepSz = l.compact ? 12 : 14;
 
-    for (int side = 0; side < 2; ++side) {
-        const auto& specs = (side == 0) ? kRuleSteppers : kWeightSteppers;
-        for (int r = 0; r < 6; ++r) {
-            const int idx = side * 6 + r;
-            const StepperSpec& spec = specs[size_t(r)];
-            const int val = cfg.*(spec.field);
-            const SDL_FRect& rr = l.rowRect[idx];
+    for (int r = 0; r < 7; ++r) {
+        const StepperSpec& spec = kRuleSteppers[size_t(r)];
+        const int val = cfg.*(spec.field);
+        const SDL_FRect& rr = l.ruleRow[r];
 
-            if (SDL_Renderer* ren = ui.renderer()) {
-                SDL_SetRenderDrawColor(ren, r % 2 == 0 ? 20 : 15, r % 2 == 0 ? 32 : 24,
-                                       r % 2 == 0 ? 52 : 40, 165);
-                SDL_RenderFillRect(ren, &rr);
-            }
-
-            const float maxLblW = std::max(40.0f, l.minusBtn[idx].x - rr.x - 12.0f);
-            const float ty = rr.y + (rr.h - ui.lineHeight(lblSz)) * 0.5f;
-            drawFittedText(ui, spec.label, rr.x + 6.0f, ty, maxLblW,
-                           lblSz, 8, kBodyColor, 0);
-
-            ui.drawModernButton(l.minusBtn[idx], "-", stepSz,
-                                pointInRect(mx, my, l.minusBtn[idx]),
-                                false, false, val <= spec.minVal);
-
-            drawSubPanel(ui, l.valueBox[idx], SDL_Color{8, 14, 24, 240},
-                         SDL_Color{72, 108, 152, 220});
-            const float vty = l.valueBox[idx].y +
-                              (l.valueBox[idx].h - ui.lineHeight(valSz)) * 0.5f;
-            drawFittedText(ui, std::to_string(val),
-                           l.valueBox[idx].x + l.valueBox[idx].w * 0.5f, vty,
-                           l.valueBox[idx].w - 6.0f, valSz, 8,
-                           val == 0 && side == 1 ? kMutedColor : kTitleColor, 1);
-
-            ui.drawModernButton(l.plusBtn[idx], "+", stepSz,
-                                pointInRect(mx, my, l.plusBtn[idx]),
-                                false, false, val >= spec.maxVal);
+        if (SDL_Renderer* ren = ui.renderer()) {
+            SDL_SetRenderDrawColor(ren, r % 2 == 0 ? 20 : 15, r % 2 == 0 ? 32 : 24,
+                                   r % 2 == 0 ? 52 : 40, 165);
+            SDL_RenderFillRect(ren, &rr);
         }
+
+        const float maxLblW = std::max(40.0f, l.ruleMinus[r].x - rr.x - 10.0f);
+        const float ty = rr.y + (rr.h - ui.lineHeight(lblSz)) * 0.5f;
+        drawFittedText(ui, spec.label, rr.x + 6.0f, ty, maxLblW,
+                       lblSz, 8, kBodyColor, 0);
+
+        ui.drawModernButton(l.ruleMinus[r], "-", stepSz,
+                            pointInRect(mx, my, l.ruleMinus[r]),
+                            false, false, val <= spec.minVal);
+
+        drawSubPanel(ui, l.ruleBox[r], SDL_Color{8, 14, 24, 240},
+                     SDL_Color{72, 108, 152, 220});
+        const float vty = l.ruleBox[r].y +
+                          (l.ruleBox[r].h - ui.lineHeight(valSz)) * 0.5f;
+        const bool isTimedOff = (spec.field == &CustomLevelConfig::startTimeLeft && val == 0);
+        const std::string valStr = isTimedOff ? "Off" : std::to_string(val);
+        drawFittedText(ui, valStr,
+                       l.ruleBox[r].x + l.ruleBox[r].w * 0.5f, vty,
+                       l.ruleBox[r].w - 6.0f, valSz, 8,
+                       isTimedOff ? kMutedColor : kTitleColor, 1);
+
+        ui.drawModernButton(l.rulePlus[r], "+", stepSz,
+                            pointInRect(mx, my, l.rulePlus[r]),
+                            false, false, val >= spec.maxVal);
+    }
+
+    for (int r = 0; r < 8; ++r) {
+        const WeightStepperSpec& spec = kWeightSteppers[size_t(r)];
+        const int val = cfg.*(spec.field);
+        const bool enabled = cfg.*(spec.enableField);
+        const SDL_FRect& rr = l.weightRow[r];
+
+        if (SDL_Renderer* ren = ui.renderer()) {
+            SDL_SetRenderDrawColor(ren, r % 2 == 0 ? 20 : 15, r % 2 == 0 ? 32 : 24,
+                                   r % 2 == 0 ? 52 : 40, 165);
+            SDL_RenderFillRect(ren, &rr);
+        }
+
+        const float availCbTextW = std::max(24.0f, l.checkBtn[r].w - 26.0f);
+        int cbSz = lblSz;
+        while (cbSz > 8 && ui.textWidth(spec.label, cbSz) > availCbTextW) --cbSz;
+        ui.drawModernCheckbox(l.checkBtn[r], spec.label, cbSz, enabled,
+                              pointInRect(mx, my, l.checkBtn[r]));
+
+        ui.drawModernButton(l.weightMinus[r], "-", stepSz,
+                            pointInRect(mx, my, l.weightMinus[r]),
+                            false, false, val <= spec.minVal);
+
+        drawSubPanel(ui, l.weightBox[r], SDL_Color{8, 14, 24, 240},
+                     enabled ? SDL_Color{72, 108, 152, 220} : SDL_Color{48, 66, 92, 180});
+        const float vty = l.weightBox[r].y +
+                          (l.weightBox[r].h - ui.lineHeight(valSz)) * 0.5f;
+        drawFittedText(ui, std::to_string(val),
+                       l.weightBox[r].x + l.weightBox[r].w * 0.5f, vty,
+                       l.weightBox[r].w - 6.0f, valSz, 8,
+                       (!enabled || val == 0) ? kMutedColor : kTitleColor, 1);
+
+        ui.drawModernButton(l.weightPlus[r], "+", stepSz,
+                            pointInRect(mx, my, l.weightPlus[r]),
+                            false, false, val >= spec.maxVal);
     }
 
     const int btnSz = l.compact ? 11 : 13;
@@ -1591,7 +1732,13 @@ void drawHintScreen(UiDraw& ui, const Assets& assets, int viewW, int viewH,
     const Texture* img = data.hintImageKey.empty()
         ? nullptr
         : assets.hintImage(data.hintImageKey);
-    const bool hasImg = (img && img->tex && img->w > 0 && img->h > 0);
+    const bool hasHintTex = (img && img->tex && img->w > 0 && img->h > 0);
+    const Sprite fallbackSpr = (!hasHintTex && !data.hintImageKey.empty())
+        ? assets.sprite(data.hintImageKey)
+        : Sprite{};
+    SDL_Texture* sprTex = fallbackSpr.valid ? assets.textureFor(fallbackSpr) : nullptr;
+    const bool hasSpriteFallback = (sprTex && fallbackSpr.src.w > 0.0f && fallbackSpr.src.h > 0.0f);
+    const bool hasImg = hasHintTex || hasSpriteFallback;
     const HintLayout l = makeHintLayout(viewW, viewH, hasImg);
 
     ui.drawCardPanel(l.panel.x, l.panel.y, l.panel.w, l.panel.h);
@@ -1615,8 +1762,22 @@ void drawHintScreen(UiDraw& ui, const Assets& assets, int viewW, int viewH,
     const float titleY = l.panel.y + (l.headerH - ui.lineHeight(titleSz)) * 0.5f;
     drawFittedText(ui, title, titleX, titleY, titleMaxW, titleSz, 10, kTitleColor);
 
-    if (hasImg) {
+    if (hasHintTex) {
         drawFramedTexture(ui, img->tex, img->w, img->h, l.artBox, 2.0f);
+    } else if (hasSpriteFallback && ui.renderer()) {
+        drawSubPanel(ui, l.artBox, SDL_Color{8, 13, 24, 240}, kSubPanelBorder);
+        const float pad = 10.0f;
+        const float availW = std::max(1.0f, l.artBox.w - pad * 2.0f);
+        const float availH = std::max(1.0f, l.artBox.h - pad * 2.0f);
+        const float scale = std::min(2.0f, std::min(availW / fallbackSpr.src.w, availH / fallbackSpr.src.h));
+        const float dw = fallbackSpr.src.w * scale;
+        const float dh = fallbackSpr.src.h * scale;
+        const SDL_FRect dst{
+            l.artBox.x + (l.artBox.w - dw) * 0.5f,
+            l.artBox.y + (l.artBox.h - dh) * 0.5f,
+            dw, dh
+        };
+        SDL_RenderTexture(ui.renderer(), sprTex, &fallbackSpr.src, &dst);
     }
 
     drawSubPanel(ui, l.textBox);
@@ -2070,7 +2231,7 @@ void Dialogs::draw(UiDraw& ui, const Assets& assets, Screen screen,
         drawGameOverScreen(ui, assets, viewW, viewH, mouseX, mouseY, data);
         break;
     case Screen::CustomMode:
-        drawCustomModeScreen(ui, viewW, viewH, mouseX, mouseY, customDraft_);
+        drawCustomModeScreen(ui, viewW, viewH, mouseX, mouseY, data, customDraft_);
         break;
     case Screen::Tutorial:
         drawTutorialScreen(ui, assets, viewW, viewH, mouseX, mouseY, data, tutorialPage_);
@@ -2192,25 +2353,54 @@ DialogAction Dialogs::handleClick(Screen screen, int viewW, int viewH,
     case Screen::CustomMode: {
         const CustomModeLayout l = makeCustomModeLayout(viewW, viewH);
         const bool shift = (SDL_GetModState() & SDL_KMOD_SHIFT) != 0;
-        for (int side = 0; side < 2; ++side) {
-            const auto& specs = (side == 0) ? kRuleSteppers : kWeightSteppers;
-            for (int r = 0; r < 6; ++r) {
-                const int idx = side * 6 + r;
-                const StepperSpec& spec = specs[size_t(r)];
-                int step = spec.step;
-                if (shift && spec.maxVal >= 10) {
-                    step = spec.step * 5;
+        for (int i = 0; i < 8; ++i) {
+            if (pointInRect(mx, my, l.presetPills[i])) {
+                customDraft_ = CustomLevelConfig::fromLevelData(
+                    resolvePresetLevel(data, kCustomPresets[size_t(i)].handle));
+                return {};
+            }
+        }
+        for (int r = 0; r < 7; ++r) {
+            const StepperSpec& spec = kRuleSteppers[size_t(r)];
+            const int step = (shift && spec.maxVal >= 10) ? spec.step * 5 : spec.step;
+            if (pointInRect(mx, my, l.ruleMinus[r])) {
+                customDraft_.*(spec.field) -= step;
+                customDraft_.clamp();
+                return {};
+            }
+            if (pointInRect(mx, my, l.rulePlus[r])) {
+                customDraft_.*(spec.field) += step;
+                customDraft_.clamp();
+                return {};
+            }
+        }
+        for (int r = 0; r < 8; ++r) {
+            const WeightStepperSpec& spec = kWeightSteppers[size_t(r)];
+            const int step = shift ? spec.step * 5 : spec.step;
+            if (pointInRect(mx, my, l.checkBtn[r])) {
+                const bool next = !(customDraft_.*(spec.enableField));
+                customDraft_.*(spec.enableField) = next;
+                if (next && customDraft_.*(spec.field) == 0) {
+                    customDraft_.*(spec.field) = 2;
                 }
-                if (pointInRect(mx, my, l.minusBtn[idx])) {
-                    customDraft_.*(spec.field) -= step;
-                    customDraft_.clamp();
-                    return {};
+                customDraft_.clamp();
+                return {};
+            }
+            if (pointInRect(mx, my, l.weightMinus[r])) {
+                customDraft_.*(spec.field) -= step;
+                customDraft_.clamp();
+                if (customDraft_.*(spec.field) <= 0) {
+                    customDraft_.*(spec.enableField) = false;
                 }
-                if (pointInRect(mx, my, l.plusBtn[idx])) {
-                    customDraft_.*(spec.field) += step;
-                    customDraft_.clamp();
-                    return {};
+                return {};
+            }
+            if (pointInRect(mx, my, l.weightPlus[r])) {
+                customDraft_.*(spec.field) += step;
+                customDraft_.clamp();
+                if (customDraft_.*(spec.field) > 0) {
+                    customDraft_.*(spec.enableField) = true;
                 }
+                return {};
             }
         }
         if (pointInRect(mx, my, l.resetBtn)) {

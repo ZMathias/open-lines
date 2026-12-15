@@ -93,6 +93,7 @@ void Game::start(const LevelData& level) {
     level_.multiplicatorProb = std::clamp(level_.multiplicatorProb, 0, 100);
     level_.propellerProb = std::clamp(level_.propellerProb, 0, 100);
     level_.hourglassProb = std::clamp(level_.hourglassProb, 0, 100);
+    level_.magnetProb = std::clamp(level_.magnetProb, 0, 100);
     // StartNewGame does not reseed: the original seeds once at process start
     // and every new game continues the same sequence.
 
@@ -195,15 +196,13 @@ void Game::advanceSchedule() {
 }
 
 Piece Game::spawnPiece() {
-    // Exact TFivepLevel::InitializeBallFactory weights.
+    // Original: TFivepLevel::InitializeBallFactory weights (0x004e77c4).
     //
     //   regular colours : 2000 / regularColors each (total 2000)
     //   joker           : jokerProb * 10
     //   two-colour      : twoColorProb * 10 per variant (3 variants)
     //   multiplicator   : (multiplicatorProb * 10) / 3 per variant
-    //   bucket/dynamite/propeller/hourglass : prob * 10
-    //
-    // The magnet class exists in the binary but is never added to the factory.
+    //   bucket/dynamite/propeller/hourglass/magnet : prob * 10
     struct Entry { Piece p; int weight; };
     std::vector<Entry> table;
 
@@ -238,6 +237,7 @@ Piece Game::spawnPiece() {
     add(PieceKind::Dynamite, std::clamp(level_.dynamiteProb, 0, 100) * 10);
     add(PieceKind::Propeller, std::clamp(level_.propellerProb, 0, 100) * 10);
     add(PieceKind::Hourglass, std::clamp(level_.hourglassProb, 0, 100) * 10);
+    add(PieceKind::Magnet, std::clamp(level_.magnetProb, 0, 100) * 10);
 
     int64_t total = 0;
     for (const auto& e : table) total += int64_t(e.weight);
@@ -273,51 +273,51 @@ Piece Game::spawnPiece() {
 }
 
 // Original: TPropellerJoker::+0x54 (0x004df624) returns 2;
-// TBall::+0x54 (0x0041b440) returns 10000 for all other kinds.
+// Magnet shares the same board cap (2) so custom max-weight runs stay balanced.
 int Game::maxInstancesOnBoard(PieceKind kind) {
-    return kind == PieceKind::Propeller ? 2 : 10000;
+    return (kind == PieceKind::Propeller || kind == PieceKind::Magnet) ? 2 : 10000;
 }
 
-// Original: TAbstractBoard::CountMatchingInstances (0x00519680).
+// Original: TAbstractBoard::CountMatchingInstances (0x00519680) matches by class kind.
 int Game::countOnBoard(const Piece& p) const {
     if (p.empty()) return 0;
     int count = 0;
     for (int y = 0; y < N; ++y) {
         for (int x = 0; x < N; ++x) {
-            const Piece& cell = board_[y][x];
-            if (cell.kind != p.kind) continue;
-            switch (p.kind) {
-                case PieceKind::Regular:
-                    if (cell.color == p.color) ++count;
-                    break;
-                case PieceKind::TwoColor:
-                    if ((cell.color == p.color && cell.color2 == p.color2) ||
-                        (cell.color == p.color2 && cell.color2 == p.color)) {
-                        ++count;
-                    }
-                    break;
-                case PieceKind::Multiplier:
-                    if (cell.mult == p.mult) ++count;
-                    break;
-                case PieceKind::Empty:
-                case PieceKind::Joker:
-                case PieceKind::Dynamite:
-                case PieceKind::PaintBucket:
-                case PieceKind::Hourglass:
-                case PieceKind::Propeller:
-                case PieceKind::Magnet:
-                    ++count;
-                    break;
-            }
+            if (board_[y][x].kind == p.kind) ++count;
         }
     }
     return count;
+}
+
+// Original: TBallList::GetRandomFreeHandle(250, 2000) (0x004e17d4).
+// Draws rng % 1749 per generated ball into [250, 1998], retrying active collisions.
+int Game::allocateRandomHandle() {
+    for (int attempt = 0; attempt < 256; ++attempt) {
+        const int candidate = 250 + int(rng_.next() % 1749u);
+        bool used = false;
+        for (int y = 0; y < N && !used; ++y) {
+            for (int x = 0; x < N; ++x) {
+                if (!board_[y][x].empty() && board_[y][x].handle == candidate) {
+                    used = true;
+                    break;
+                }
+            }
+        }
+        for (const Piece& qp : preview_) {
+            if (used) break;
+            if (!qp.empty() && qp.handle == candidate) used = true;
+        }
+        if (!used) return candidate;
+    }
+    return 250;
 }
 
 void Game::fillPreview(int count) {
     // Original: TPreviewBallBuffer::Refill (0x004b2d5c) -> TriggerHint (0x004e17d4).
     for (int i = 0; i < count; ++i) {
         Piece p = spawnPiece();
+        p.handle = allocateRandomHandle();
         if (p.kind != PieceKind::Regular) {
             queuedSpecials_.push_back(p.kind);
         }
@@ -348,19 +348,11 @@ void Game::placeOnRandomEmpty(const Piece& p) {
 }
 
 void Game::placeStartBalls() {
-    // StartNewGame generates startballs pieces and injects them directly;
-    // they are not taken from the preview queue.
+    // Original StartNewGame (0x0049f788): Refill(startBalls) into the queue
+    // while the board is empty, then InjectPreview() LIFO onto random free cells.
     if (level_.startBalls <= 0) return;
-    for (int i = 0; i < level_.startBalls; ++i) {
-        Piece p = spawnPiece();
-        if (p.kind != PieceKind::Regular) {
-            queuedSpecials_.push_back(p.kind);
-        }
-        placeOnRandomEmpty(p);
-    }
-    // The original plays plop once per injection batch, not once per ball
-    // (FUN_004aa360, the TBallFactory inject path).
-    events_.push_back(Event::Spawn);
+    fillPreview(level_.startBalls);
+    spawnFromQueue();
 }
 
 void Game::spawnFromQueue() {
@@ -670,7 +662,7 @@ bool Game::propellerProcessAction(const Cell& f) {
         Piece p = board_[ballY][ballX];
         board_[lastY][lastX] = p;
         board_[ballY][ballX] = Piece{};
-        if (p.kind == PieceKind::Propeller) {
+        if (p.kind == PieceKind::Propeller || p.kind == PieceKind::Magnet) {
             for (size_t pi = size_t(propellerCursor_); pi < pendingPropellers_.size(); ++pi) {
                 if (pendingPropellers_[pi].x == ballX && pendingPropellers_[pi].y == ballY) {
                     pendingPropellers_[pi] = Cell{lastX, lastY};
@@ -686,6 +678,48 @@ bool Game::propellerProcessAction(const Cell& f) {
                                     0.10f * float(std::max(1, dist))});
         events_.push_back(Event::Propeller);
         return true; // returns on the first successful blow
+    }
+    return false;
+}
+
+// Symmetric counterpart to TPropellerJoker::ProcessAction along N, S, W, E rays.
+// Pulls the nearest piece across an open gap directly adjacent to the magnet.
+bool Game::magnetProcessAction(const Cell& f) {
+    static constexpr int dx[4] = {0, 0, -1, 1}; // N, S, W, E
+    static constexpr int dy[4] = {-1, 1, 0, 0};
+    for (int d = 0; d < 4; ++d) {
+        const int adjX = f.x + dx[d];
+        const int adjY = f.y + dy[d];
+        if (adjX < 0 || adjY < 0 || adjX >= N || adjY >= N) continue;
+        if (!board_[adjY][adjX].empty()) continue;
+
+        int x = adjX + dx[d];
+        int y = adjY + dy[d];
+        while (x >= 0 && y >= 0 && x < N && y < N && board_[y][x].empty()) {
+            x += dx[d];
+            y += dy[d];
+        }
+        if (x < 0 || y < 0 || x >= N || y >= N) continue;
+
+        const int ballX = x;
+        const int ballY = y;
+        Piece p = board_[ballY][ballX];
+        board_[adjY][adjX] = p;
+        board_[ballY][ballX] = Piece{};
+        if (p.kind == PieceKind::Propeller || p.kind == PieceKind::Magnet) {
+            for (size_t pi = size_t(propellerCursor_); pi < pendingPropellers_.size(); ++pi) {
+                if (pendingPropellers_[pi].x == ballX && pendingPropellers_[pi].y == ballY) {
+                    pendingPropellers_[pi] = Cell{adjX, adjY};
+                }
+            }
+        }
+        lastMoveToX_ = adjX;
+        lastMoveToY_ = adjY;
+        const int dist = std::max(std::abs(adjX - ballX), std::abs(adjY - ballY));
+        propellerPushes_.push_back({ballX, ballY, adjX, adjY, p, 0,
+                                    0.10f * float(std::max(1, dist))});
+        events_.push_back(Event::Magnet);
+        return true;
     }
     return false;
 }
@@ -896,7 +930,8 @@ void Game::collectPendingPropellers() {
     propellersActedInPass_ = false;
     for (int y = 0; y < N; ++y) {
         for (int x = 0; x < N; ++x) {
-            if (board_[y][x].kind == PieceKind::Propeller) {
+            const PieceKind k = board_[y][x].kind;
+            if (k == PieceKind::Propeller || k == PieceKind::Magnet) {
                 pendingPropellers_.push_back(Cell{x, y});
             }
         }
@@ -908,13 +943,16 @@ void Game::collectPendingPropellers() {
 bool Game::stepNextPropeller(bool postSpawn) {
     while (propellerCursor_ < int(pendingPropellers_.size())) {
         const Cell pos = pendingPropellers_[size_t(propellerCursor_)];
-        if (pos.x >= 0 && pos.x < N && pos.y >= 0 && pos.y < N &&
-            board_[pos.y][pos.x].kind == PieceKind::Propeller &&
-            propellerProcessAction(pos)) {
-            propellersActedInPass_ = true;
-            turnPhase_ = postSpawn ? TurnPhase::PostSpawnPropellerAnim
-                                   : TurnPhase::PostMovePropellerAnim;
-            return true;
+        if (pos.x >= 0 && pos.x < N && pos.y >= 0 && pos.y < N) {
+            const PieceKind k = board_[pos.y][pos.x].kind;
+            const bool acted = (k == PieceKind::Propeller && propellerProcessAction(pos)) ||
+                               (k == PieceKind::Magnet && magnetProcessAction(pos));
+            if (acted) {
+                propellersActedInPass_ = true;
+                turnPhase_ = postSpawn ? TurnPhase::PostSpawnPropellerAnim
+                                       : TurnPhase::PostMovePropellerAnim;
+                return true;
+            }
         }
         ++propellerCursor_;
     }

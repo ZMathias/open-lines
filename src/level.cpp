@@ -100,6 +100,7 @@ LevelData parseLevel(const std::string& xml, int fallbackHandle, const std::stri
     d.multiplicatorProb = std::clamp(attrInt(tag, "i_multiplicatorprob", 0), 0, 100);
     d.propellerProb = std::clamp(attrInt(tag, "i_propellerprob", 0), 0, 100);
     d.hourglassProb = std::clamp(attrInt(tag, "i_hourglassprob", 0), 0, 100);
+    d.magnetProb = std::clamp(attrInt(tag, "i_magnetprob", 0), 0, 100);
 
     d.name = modeName(d.handle);
     return d;
@@ -192,6 +193,10 @@ std::string modeName(int handle) {
     case 7: return "Time Based";
     default: return "Mode " + std::to_string(handle);
     }
+}
+
+LevelData defaultLevelData(int handle) {
+    return builtin(handle);
 }
 
 std::vector<LevelData> loadLevels(const std::string& dataDir, std::string* error) {

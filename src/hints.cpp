@@ -92,6 +92,15 @@ constexpr std::array<HintContent, static_cast<size_t>(HintId::Count)> kHintTable
         "and adds +15 extra seconds to your timer when cleared.",
         "hourglass"
     },
+    {
+        HintId::Magnet,
+        "Magnet",
+        "The Magnet moves freely anywhere on an open path and works like a Joker "
+        "to match any color line.\n\n"
+        "At the end of a turn, a Magnet pulls the nearest ball along an open "
+        "straight lane (up, down, left, or right) right up next to itself.",
+        "magnet"
+    },
 }};
 
 } // namespace
@@ -201,9 +210,9 @@ bool HintManager::offerForPiece(PieceKind kind) {
     case PieceKind::Multiplier: return offer(HintId::Multiplier);
     case PieceKind::Propeller: return offer(HintId::Propeller);
     case PieceKind::Hourglass: return offer(HintId::Hourglass);
+    case PieceKind::Magnet: return offer(HintId::Magnet);
     case PieceKind::Empty:
     case PieceKind::Regular:
-    case PieceKind::Magnet:
         return false;
     }
     return false;
