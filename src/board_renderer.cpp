@@ -35,12 +35,6 @@ void BoardRenderer::init(SDL_Renderer* renderer) {
 }
 
 void BoardRenderer::shutdown() {
-    if (pathLayer_) {
-        SDL_DestroyTexture(pathLayer_);
-        pathLayer_ = nullptr;
-    }
-    pathLayerW_ = 0;
-    pathLayerH_ = 0;
     renderer_ = nullptr;
 }
 
@@ -135,20 +129,6 @@ void BoardRenderer::triggerIdleGlintForTest(int x, int y) {
     glintY_ = y;
     glintT_ = 0.0f;
     glintAccum_ = 0.0f;
-}
-
-void BoardRenderer::ensurePathLayer(int w, int h) {
-    if (!renderer_ || w <= 0 || h <= 0) return;
-    if (pathLayer_ && pathLayerW_ == w && pathLayerH_ == h) return;
-    if (pathLayer_) SDL_DestroyTexture(pathLayer_);
-    pathLayer_ = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_RGBA32,
-                                   SDL_TEXTUREACCESS_TARGET, w, h);
-    pathLayerW_ = w;
-    pathLayerH_ = h;
-    if (pathLayer_) {
-        SDL_SetTextureScaleMode(pathLayer_, SDL_SCALEMODE_NEAREST);
-        SDL_SetTextureBlendMode(pathLayer_, SDL_BLENDMODE_BLEND);
-    }
 }
 
 const Sprite* BoardRenderer::pieceSprite(const Piece& p, float animTime, bool reducedMotion) const {
@@ -266,17 +246,14 @@ void BoardRenderer::drawDissolveSparkle(const Assets& assets, float cx, float cy
 }
 
 void BoardRenderer::drawMovePath(const Assets& assets, const std::vector<Cell>& path,
-                                 float animTime, bool reducedMotion, int canvasW, int canvasH) {
+                                 float animTime, bool reducedMotion) const {
     if (path.size() < 2) return;
     const AlsLayout& L = assets.layout();
-    const float half = float(L.cell) * 0.5f;
-    auto center = [&](const Cell& c) {
-        return SDL_FPoint{float(L.boardX + c.x * L.cell) + half,
-                          float(L.boardY + c.y * L.cell) + half};
-    };
-    const float pulse = reducedMotion ? 0.90f : (0.75f + 0.25f * std::sin(animTime * 5.0f));
-    const Uint8 baseAlpha = Uint8(std::clamp(205.0f * pulse, 0.0f, 255.0f));
+    const float pulse = reducedMotion ? 1.0f : (0.88f + 0.12f * std::sin(animTime * 4.5f));
+    const Uint8 fillAlpha = Uint8(std::clamp(108.0f * pulse, 0.0f, 255.0f));
+    const Uint8 borderAlpha = Uint8(std::clamp(192.0f * pulse, 0.0f, 255.0f));
     const float u = float(L.cell) / 36.0f;
+    const float inset = std::max(1.0f, 1.0f * u);
 
     const Sprite high = assets.sprite("emptyhigh");
     SDL_Texture* highTex = (high.valid) ? assets.textureFor(high) : nullptr;
@@ -286,69 +263,16 @@ void BoardRenderer::drawMovePath(const Assets& assets, const std::vector<Cell>& 
                     float(L.cell), float(L.cell)};
         if (highTex) {
             SDL_RenderTexture(renderer_, highTex, &high.src, &r);
-        } else {
-            SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
-            SDL_SetRenderDrawColor(renderer_, 120, 205, 255, Uint8(38.0f * pulse));
-            SDL_RenderFillRect(renderer_, &r);
         }
-    }
-
-    auto drawMarks = [&](bool opaque) {
         SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
-        for (size_t i = 0; i + 1 < path.size(); ++i) {
-            const SDL_FPoint a = center(path[i]);
-            const SDL_FPoint b = center(path[i + 1]);
-            const float dx = b.x - a.x;
-            const float dy = b.y - a.y;
-            const float len = std::sqrt(dx * dx + dy * dy);
-            if (len < 0.001f) continue;
-            const float nx = -dy / len;
-            const float ny = dx / len;
-            const int span = std::max(1, int(std::lround(3.0f * u)));
-            for (int off = -span; off <= span; ++off) {
-                const bool core = off == 0;
-                const Uint8 alpha = opaque ? 255
-                                           : (core ? baseAlpha : Uint8(baseAlpha * 0.30f));
-                if (core) SDL_SetRenderDrawColor(renderer_, 110, 205, 255, alpha);
-                else SDL_SetRenderDrawColor(renderer_, 70, 145, 205, alpha);
-                SDL_RenderLine(renderer_, a.x + nx * float(off), a.y + ny * float(off),
-                               b.x + nx * float(off), b.y + ny * float(off));
-            }
-        }
+        SDL_SetRenderDrawColor(renderer_, 18, 68, 158, fillAlpha);
+        SDL_RenderFillRect(renderer_, &r);
 
-        for (size_t i = 1; i + 1 < path.size(); ++i) {
-            const SDL_FPoint p = center(path[i]);
-            const float d = 2.5f * u;
-            SDL_FRect dot{p.x - d, p.y - d, d * 2.0f, d * 2.0f};
-            SDL_SetRenderDrawColor(renderer_, 190, 235, 255,
-                                   opaque ? 255 : Uint8(225.0f * pulse));
-            SDL_RenderFillRect(renderer_, &dot);
-        }
-
-        const SDL_FPoint dst = center(path.back());
-        for (int r = 7; r <= 11; r += 4) {
-            const float rr = float(r) * u;
-            SDL_FRect ring{dst.x - rr, dst.y - rr, rr * 2.0f, rr * 2.0f};
-            SDL_SetRenderDrawColor(renderer_, 165, 225, 255,
-                                   opaque ? 255 : Uint8(190.0f * pulse));
-            SDL_RenderRect(renderer_, &ring);
-        }
-    };
-
-    SDL_Texture* previousTarget = SDL_GetRenderTarget(renderer_);
-    ensurePathLayer(canvasW, canvasH);
-    if (pathLayer_) {
-        SDL_SetRenderTarget(renderer_, pathLayer_);
-        SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 0);
-        SDL_RenderClear(renderer_);
-        drawMarks(true);
-        SDL_SetRenderTarget(renderer_, previousTarget);
-        SDL_SetTextureBlendMode(pathLayer_, SDL_BLENDMODE_BLEND);
-        SDL_SetTextureAlphaMod(pathLayer_, baseAlpha);
-        SDL_RenderTexture(renderer_, pathLayer_, nullptr, nullptr);
-        SDL_SetTextureAlphaMod(pathLayer_, 255);
-    } else {
-        drawMarks(false);
+        SDL_FRect inner{r.x + inset, r.y + inset,
+                        std::max(1.0f, r.w - inset * 2.0f),
+                        std::max(1.0f, r.h - inset * 2.0f)};
+        SDL_SetRenderDrawColor(renderer_, 14, 52, 132, borderAlpha);
+        SDL_RenderRect(renderer_, &inner);
     }
 }
 
@@ -605,7 +529,7 @@ void BoardRenderer::render(UiDraw& ui, const Assets& assets, const Game& game,
         const std::vector<Cell> path =
             game.findPath(state.selectedX, state.selectedY, state.hoverX, state.hoverY);
         if (path.size() >= 2) {
-            drawMovePath(assets, path, state.animTime, state.reducedMotion, canvasW, canvasH);
+            drawMovePath(assets, path, state.animTime, state.reducedMotion);
             pathDrawn = true;
         } else {
             drawCellHighlight(assets, state.hoverX, state.hoverY,

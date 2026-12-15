@@ -65,7 +65,6 @@ public:
     float idleGlintTime() const { return glintT_; }
 
 private:
-    void ensurePathLayer(int w, int h);
     const Sprite* pieceSprite(const Piece& p, float animTime, bool reducedMotion) const;
     void drawPiece(UiDraw& ui, const Assets& assets, const Piece& p,
                    float x, float y, float scale, float animTime,
@@ -74,7 +73,7 @@ private:
                         const BoardViewState& state, int x, int y, const Piece& p) const;
     void drawDissolveSparkle(const Assets& assets, float cx, float cy, float u) const;
     void drawMovePath(const Assets& assets, const std::vector<Cell>& path,
-                      float animTime, bool reducedMotion, int canvasW, int canvasH);
+                      float animTime, bool reducedMotion) const;
     void drawCellHighlight(const Assets& assets, int x, int y,
                            SDL_Color color, bool fill) const;
     void drawSelectionGlow(const Assets& assets, const BoardViewState& state) const;
@@ -84,9 +83,6 @@ private:
 
     SDL_Renderer* renderer_ = nullptr;
     SpriteCache sprites_{};
-    SDL_Texture* pathLayer_ = nullptr;
-    int pathLayerW_ = 0;
-    int pathLayerH_ = 0;
 
     // Idle ball particle glint (TFivepGame::OnTimerTick @ 0x004a1238).
     bool glintActive_ = false;

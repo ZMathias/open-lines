@@ -822,33 +822,35 @@ bool Game::move(int fx, int fy, int tx, int ty) {
         return false;
     }
 
-    UndoState s;
-    std::copy(&board_[0][0], &board_[0][0] + N * N, &s.board[0][0]);
-    s.score = score_;
-    s.combo = combo_;
-    s.moves = moves_;
-    s.timeLeft = timeLeft_;
-    s.undoLeft = undoLeft_;
-    s.currentNewBalls = currentNewBalls_;
-    s.nextNewBalls = nextNewBalls_;
-    s.stepsBallInc = stepsBallInc_;
-    s.nextStepsBallInc = nextStepsBallInc_;
-    s.totalRows = totalRows_;
-    s.totalBalls = totalBalls_;
-    s.longestRow = longestRow_;
-    s.bestCombo = bestCombo_;
-    s.highestMoveScore = highestMoveScore_;
-    s.rowLengthHist = rowLengthHist_;
-    s.comboHist = comboHist_;
-    s.preview = preview_;
-    s.rng = rng_;
-    s.timeAccum = timeAccum_;
-    s.gameOver = gameOver_;
-    s.comboClearedThisMove = comboClearedThisMove_;
-    // Keep a bounded undo depth consistent with save/load limits.
-    const size_t maxUndo = std::min<size_t>(size_t(std::max(1, level_.startUndo)), 256);
-    while (undoStack_.size() >= maxUndo) undoStack_.pop_front();
-    undoStack_.push_back(std::move(s));
+    if (level_.startUndo > 0 && undoLeft_ > 0) {
+        UndoState s;
+        std::copy(&board_[0][0], &board_[0][0] + N * N, &s.board[0][0]);
+        s.score = score_;
+        s.combo = combo_;
+        s.moves = moves_;
+        s.timeLeft = timeLeft_;
+        s.undoLeft = undoLeft_;
+        s.currentNewBalls = currentNewBalls_;
+        s.nextNewBalls = nextNewBalls_;
+        s.stepsBallInc = stepsBallInc_;
+        s.nextStepsBallInc = nextStepsBallInc_;
+        s.totalRows = totalRows_;
+        s.totalBalls = totalBalls_;
+        s.longestRow = longestRow_;
+        s.bestCombo = bestCombo_;
+        s.highestMoveScore = highestMoveScore_;
+        s.rowLengthHist = rowLengthHist_;
+        s.comboHist = comboHist_;
+        s.preview = preview_;
+        s.rng = rng_;
+        s.timeAccum = timeAccum_;
+        s.gameOver = gameOver_;
+        s.comboClearedThisMove = comboClearedThisMove_;
+        // Keep a bounded undo depth consistent with save/load limits.
+        const size_t maxUndo = std::min<size_t>(size_t(level_.startUndo), 256);
+        while (undoStack_.size() >= maxUndo) undoStack_.pop_front();
+        undoStack_.push_back(std::move(s));
+    }
 
     comboClearedThisMove_ = false;
     didClearThisMove_ = false;
@@ -1047,6 +1049,7 @@ bool Game::undo() {
     moveScoreAccum_ = 0;
     spawnRefillGuards_ = 0;
     didClearThisMove_ = false;
+    events_.clear();
     queuedSpecials_.clear();
     lastMoveToX_ = lastMoveToY_ = -1;
     return true;

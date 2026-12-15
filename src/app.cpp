@@ -39,22 +39,6 @@ bool App::init(const std::string& cliData, bool fullscreen, bool mute,
     }
     ttfInitialized_ = true;
 
-    const int initWinW = (cliWinW_ > 0 && cliWinH_ > 0) ? cliWinW_ : 1273;
-    const int initWinH = (cliWinW_ > 0 && cliWinH_ > 0) ? cliWinH_ : (890 + MENU_BAR_H);
-    window_ = SDL_CreateWindow("Arcade Lines", initWinW, initWinH,
-                               SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
-    if (!window_) {
-        std::fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError());
-        return false;
-    }
-    renderer_ = SDL_CreateRenderer(window_, nullptr);
-    if (!renderer_) {
-        std::fprintf(stderr, "SDL_CreateRenderer failed: %s\n", SDL_GetError());
-        return false;
-    }
-    SDL_SetRenderVSync(renderer_, 1);
-    SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
-
     dataDir_ = Persistence::findDataDir(cliData);
     levels_ = loadLevels(dataDir_);
 
@@ -74,9 +58,34 @@ bool App::init(const std::string& cliData, bool fullscreen, bool mute,
     cliFullscreen_ = fullscreen;
     cliSize_ = (cliSize >= 1 && cliSize <= 3) ? cliSize : 0;
 
+    const int prefSet = effectivePreferredSet();
+    int defWinW = 1273;
+    int defWinH = 890 + MENU_BAR_H;
+    if (prefSet == 1) {
+        defWinW = 578;
+        defWinH = 404 + MENU_BAR_H;
+    } else if (prefSet == 2) {
+        defWinW = 913;
+        defWinH = 638 + MENU_BAR_H;
+    }
+    const int initWinW = (cliWinW_ > 0 && cliWinH_ > 0) ? cliWinW_ : defWinW;
+    const int initWinH = (cliWinW_ > 0 && cliWinH_ > 0) ? cliWinH_ : defWinH;
+    window_ = SDL_CreateWindow("Arcade Lines", initWinW, initWinH,
+                               SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    if (!window_) {
+        std::fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError());
+        return false;
+    }
+    renderer_ = SDL_CreateRenderer(window_, nullptr);
+    if (!renderer_) {
+        std::fprintf(stderr, "SDL_CreateRenderer failed: %s\n", SDL_GetError());
+        return false;
+    }
+    SDL_SetRenderVSync(renderer_, 1);
+    SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+
     refreshDisplayMetrics();
 
-    const int prefSet = effectivePreferredSet();
     const int maxW = (prefSet == 0) ? maxDisplayW_ : 0;
     const int maxH = (prefSet == 0 && maxDisplayH_ > 0)
                          ? std::max(240, maxDisplayH_ - int(std::ceil(float(MENU_BAR_H) * displayScale_)))
@@ -330,22 +339,9 @@ void App::applyWindowSize() {
                 const float maxWinW = std::max(320.0f, std::floor(float(usableBounds_.w) * 0.94f));
                 const float maxWinH = std::max(240.0f, std::floor(float(usableBounds_.h) * 0.94f));
                 const float maxCanvasH = std::max(160.0f, maxWinH - ribbonWin);
-                if (effectivePreferredSet() == 0) {
-                    const float comfortH = std::max(
-                        canvasH,
-                        std::floor(float(usableBounds_.h) * 0.86f) - ribbonWin);
-                    const float aspect = float(gw) / float(gh);
-                    canvasH = std::min(comfortH, maxCanvasH);
-                    canvasW = std::round(canvasH * aspect);
-                    if (canvasW > maxWinW) {
-                        canvasW = maxWinW;
-                        canvasH = std::round(canvasW / aspect);
-                    }
-                } else {
-                    const float fit = std::min(1.0f, std::min(maxWinW / canvasW, maxCanvasH / canvasH));
-                    canvasW = std::round(canvasW * fit);
-                    canvasH = std::round(canvasH * fit);
-                }
+                const float fit = std::min(1.0f, std::min(maxWinW / canvasW, maxCanvasH / canvasH));
+                canvasW = std::round(canvasW * fit);
+                canvasH = std::round(canvasH * fit);
                 const int targetW = std::max(320, int(std::lround(canvasW)));
                 const int targetH = std::max(240, int(std::lround(canvasH + ribbonWin)));
                 SDL_SetWindowSize(window_, targetW, targetH);
@@ -1096,7 +1092,12 @@ void App::updateFrameMetrics() {
     const int availW = std::max(1, fw);
     const int availH = std::max(1, fh - ribbonPx);
 
-    const float scale = std::min(float(availW) / float(gw), float(availH) / float(gh));
+    const float fitScale = std::min(float(availW) / float(gw), float(availH) / float(gh));
+    float scale = fitScale;
+    if (effectivePreferredSet() != 0) {
+        const float maxScale = std::max(1.0f, displayScale_);
+        scale = std::min(fitScale, maxScale);
+    }
     gameCanvasScale_ = (scale > 0.0f && std::isfinite(scale)) ? scale : 1.0f;
 
     const float drawW = std::max(1.0f, std::round(float(gw) * gameCanvasScale_));
@@ -1192,9 +1193,7 @@ MenuCheckState App::makeMenuCheckState() const {
     s.musicOn = !mute_ && settings_.musicOn;
     s.sfxVolume = settings_.sfxVolume;
     s.musicVolume = settings_.musicVolume;
-    s.canUndo = (screen_ == Screen::Game) && !game_.gameOver() &&
-                !game_.isBusy() && !game_.moveAnim().active &&
-                game_.undoLeft() > 0 && game_.moves() > 0;
+    s.canUndo = (screen_ == Screen::Game) && game_.canUndo();
     s.personalLetterUnlocked = settings_.personalLetterShown || game_.score() >= 600;
     return s;
 }
@@ -2486,7 +2485,23 @@ int App::rulesTest() {
         Game restored;
         std::istringstream good(ss.str());
         check(restored.loadState(good), "loadState restores 100-undo game");
+        check(restored.canUndo(), "restored game reports canUndo=true");
         check(restored.undo(), "restored game can undo");
+        check(!restored.canUndo(), "canUndo=false when undoStack is empty even if undoLeft>0");
+
+        LevelData l0 = base();
+        l0.startUndo = 0;
+        l0.currentUndo = 0;
+        l0.startBalls = 0;
+        Game g0;
+        g0.start(l0);
+        g0.debugClearBoard();
+        g0.debugSet(0, 0, reg(1));
+        g0.debugSet(8, 8, reg(2));
+        check(g0.move(0, 0, 1, 0), "0-undo move executes");
+        g0.updateAnimations(1.0f);
+        g0.tick(1.0f);
+        check(!g0.canUndo() && !g0.undo(), "startUndo=0 keeps canUndo=false and rejects undo");
     }
 
     // decryptFpl rejects truncated/corrupted padding and accepts valid round-trip.

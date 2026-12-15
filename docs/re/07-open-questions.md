@@ -131,13 +131,16 @@ extra ball.  The original loop is the same formula, so this is safe.
 
 ### Undo
 
-The original's undo restores the board, score, combo, time, preview, and
-schedule. The port also stores the RNG state, the sub-second time accumulator,
-and the game-over flag, so a redo of the same move produces the same spawns.
-`--rules-test` now covers the port's bookkeeping: a move snapshots without
-consuming a count, a successful undo consumes one, and an empty stack consumes
-nothing.  Whether the original consumes a count on a **failed** undo and
-whether undo is allowed after game over are still unverified.
+The original parses `startundo` and `currentundo` (`TFivepLevel + 0x130` / `+0x158`)
+and resets `+0x158 = +0x130` in `ResetSpawnSchedule` (`0x004e4200`), while
+`TMAINFORM.MainMenu1` and the gameplay loop have no runtime Undo handler reading
+or decrementing `+0x158`.  The port implements Undo (`Ctrl+Z` / `Game > Undo`),
+restoring board, score, combo, time, preview, schedule, RNG state, time
+accumulator, and `gameOver_`, and `Game::canUndo()` enables undo only when the
+undo stack is non-empty and `undoLeft_ > 0` during active play.  `--rules-test`
+covers the port's bookkeeping: moves snapshot only while `undoLeft_ > 0`
+(up to 256 states), a successful undo consumes one count, an empty stack or
+zero-undo mode rejects undo cleanly, and failed undos consume nothing.
 
 **No visible undo HUD (resolved).**  `Blue Star_Set3.als` still contains
 `set3_undocaption0x/y = 80,669` and `set3_undobewellx/y = 37,643`, but the

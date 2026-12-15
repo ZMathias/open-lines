@@ -114,6 +114,10 @@ public:
     std::vector<Cell> reachableCells(int fx, int fy) const;
     bool canMove(int fx, int fy, int tx, int ty) const;
     bool move(int fx, int fy, int tx, int ty);
+    bool canUndo() const {
+        return !gameOver_ && !isBusy() && !moveAnim_.active &&
+               !undoStack_.empty() && undoLeft_ > 0;
+    }
     bool undo();
 
     void tick(float dt);
