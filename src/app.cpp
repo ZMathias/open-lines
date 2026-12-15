@@ -373,6 +373,7 @@ void App::applyWindowSize() {
         }
     }
     SDL_SyncWindow(window_);
+    refreshDisplayMetrics();
     int curW = 0;
     int curH = 0;
     SDL_GetWindowSize(window_, &curW, &curH);

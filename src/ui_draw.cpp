@@ -2,7 +2,25 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <vector>
+
+namespace {
+
+float distPointToSegment(float px, float py, float x0, float y0, float x1, float y1) {
+    const float vx = x1 - x0;
+    const float vy = y1 - y0;
+    const float wx = px - x0;
+    const float wy = py - y0;
+    const float c1 = wx * vx + wy * vy;
+    if (c1 <= 0.0f) return std::hypot(px - x0, py - y0);
+    const float c2 = vx * vx + vy * vy;
+    if (c2 <= c1) return std::hypot(px - x1, py - y1);
+    const float t = c1 / c2;
+    return std::hypot(px - (x0 + t * vx), py - (y0 + t * vy));
+}
+
+} // namespace
 
 UiDraw::~UiDraw() {
     shutdown();
@@ -57,6 +75,213 @@ void UiDraw::clearTextCache() {
         if (kv.second) SDL_DestroyTexture(kv.second);
     }
     textCache_.clear();
+    for (auto& kv : glyphCache_) {
+        if (kv.second) SDL_DestroyTexture(kv.second);
+    }
+    glyphCache_.clear();
+}
+
+float UiDraw::snapCoord(float v) const {
+    return std::round(v * textScale_) / textScale_;
+}
+
+float UiDraw::snapSize(float v, float minPx) const {
+    const float px = std::max(minPx, std::round(v * textScale_));
+    return px / textScale_;
+}
+
+SDL_FRect UiDraw::snapRect(const SDL_FRect& r) const {
+    const float x0 = std::round(r.x * textScale_);
+    const float y0 = std::round(r.y * textScale_);
+    const float minW = (r.w > 0.0f) ? 1.0f : 0.0f;
+    const float minH = (r.h > 0.0f) ? 1.0f : 0.0f;
+    const float x1 = std::max(x0 + minW, std::round((r.x + r.w) * textScale_));
+    const float y1 = std::max(y0 + minH, std::round((r.y + r.h) * textScale_));
+    const float inv = 1.0f / textScale_;
+    return SDL_FRect{x0 * inv, y0 * inv, (x1 - x0) * inv, (y1 - y0) * inv};
+}
+
+float UiDraw::borderThickness(float logicalPx) const {
+    const float px = std::max(1.0f, std::round(logicalPx * textScale_));
+    return px / textScale_;
+}
+
+void UiDraw::drawHLine(float x0, float x1, float y, SDL_Color color, float thickness) {
+    if (!renderer_ || color.a == 0) return;
+    if (x1 < x0) std::swap(x0, x1);
+    const float sx0 = std::round(x0 * textScale_);
+    const float sx1 = std::max(sx0 + 1.0f, std::round(x1 * textScale_));
+    const float sy = std::round(y * textScale_);
+    const float th = std::max(1.0f, std::round(thickness * textScale_));
+    const float inv = 1.0f / textScale_;
+    SDL_FRect r{sx0 * inv, sy * inv, (sx1 - sx0) * inv, th * inv};
+    SDL_SetRenderDrawColor(renderer_, color.r, color.g, color.b, color.a);
+    SDL_RenderFillRect(renderer_, &r);
+}
+
+void UiDraw::drawVLine(float x, float y0, float y1, SDL_Color color, float thickness) {
+    if (!renderer_ || color.a == 0) return;
+    if (y1 < y0) std::swap(y0, y1);
+    const float sx = std::round(x * textScale_);
+    const float sy0 = std::round(y0 * textScale_);
+    const float sy1 = std::max(sy0 + 1.0f, std::round(y1 * textScale_));
+    const float tw = std::max(1.0f, std::round(thickness * textScale_));
+    const float inv = 1.0f / textScale_;
+    SDL_FRect r{sx * inv, sy0 * inv, tw * inv, (sy1 - sy0) * inv};
+    SDL_SetRenderDrawColor(renderer_, color.r, color.g, color.b, color.a);
+    SDL_RenderFillRect(renderer_, &r);
+}
+
+void UiDraw::strokeRect(const SDL_FRect& rect, SDL_Color color, float thickness) {
+    if (!renderer_ || color.a == 0 || rect.w <= 0.0f || rect.h <= 0.0f) return;
+    const float x0 = std::round(rect.x * textScale_);
+    const float y0 = std::round(rect.y * textScale_);
+    const float x1 = std::max(x0 + 1.0f, std::round((rect.x + rect.w) * textScale_));
+    const float y1 = std::max(y0 + 1.0f, std::round((rect.y + rect.h) * textScale_));
+    const float pxW = x1 - x0;
+    const float pxH = y1 - y0;
+    const float bt = std::min(std::max(1.0f, std::round(thickness * textScale_)),
+                              std::min(pxW, pxH) * 0.5f);
+    const float inv = 1.0f / textScale_;
+    SDL_SetRenderDrawColor(renderer_, color.r, color.g, color.b, color.a);
+
+    SDL_FRect top{x0 * inv, y0 * inv, pxW * inv, bt * inv};
+    SDL_RenderFillRect(renderer_, &top);
+    if (pxH > bt) {
+        SDL_FRect bot{x0 * inv, (y1 - bt) * inv, pxW * inv, bt * inv};
+        SDL_RenderFillRect(renderer_, &bot);
+    }
+    const float sideH = pxH - 2.0f * bt;
+    if (sideH > 0.0f) {
+        SDL_FRect left{x0 * inv, (y0 + bt) * inv, bt * inv, sideH * inv};
+        SDL_RenderFillRect(renderer_, &left);
+        if (pxW > bt) {
+            SDL_FRect right{(x1 - bt) * inv, (y0 + bt) * inv, bt * inv, sideH * inv};
+            SDL_RenderFillRect(renderer_, &right);
+        }
+    }
+}
+
+SDL_Texture* UiDraw::glyphTexture(GlyphKind kind, int pxSize, float paramA, float paramB) {
+    if (!renderer_ || pxSize <= 0) return nullptr;
+    const int pA = int(std::lround(paramA * 100.0f));
+    const int pB = int(std::lround(paramB * 100.0f));
+    const std::string key = std::to_string(int(kind)) + "#" + std::to_string(pxSize) + "#" +
+                            std::to_string(pA) + "#" + std::to_string(pB);
+    auto it = glyphCache_.find(key);
+    if (it != glyphCache_.end()) return it->second;
+
+    SDL_Surface* surf = SDL_CreateSurface(pxSize, pxSize, SDL_PIXELFORMAT_RGBA32);
+    if (!surf) return nullptr;
+    if (SDL_MUSTLOCK(surf)) SDL_LockSurface(surf);
+
+    const float s = float(pxSize);
+    const float center = s * 0.5f;
+    for (int iy = 0; iy < pxSize; ++iy) {
+        uint8_t* row = static_cast<uint8_t*>(surf->pixels) + iy * surf->pitch;
+        const float py = float(iy) + 0.5f;
+        for (int ix = 0; ix < pxSize; ++ix) {
+            const float px = float(ix) + 0.5f;
+            float cov = 0.0f;
+            if (kind == GlyphKind::Check) {
+                const float x0 = 0.18f * s;
+                const float y0 = 0.53f * s;
+                const float x1 = 0.41f * s;
+                const float y1 = 0.77f * s;
+                const float x2 = 0.83f * s;
+                const float y2 = 0.25f * s;
+                const float r = std::max(0.75f, 0.092f * s);
+                const float d = std::min(distPointToSegment(px, py, x0, y0, x1, y1),
+                                         distPointToSegment(px, py, x1, y1, x2, y2));
+                cov = std::clamp(0.5f - (d - r), 0.0f, 1.0f);
+            } else if (kind == GlyphKind::Chevron) {
+                const float x0 = 0.34f * s;
+                const float y0 = 0.20f * s;
+                const float x1 = 0.68f * s;
+                const float y1 = 0.50f * s;
+                const float x2 = 0.34f * s;
+                const float y2 = 0.80f * s;
+                const float r = std::max(0.70f, 0.085f * s);
+                const float d = std::min(distPointToSegment(px, py, x0, y0, x1, y1),
+                                         distPointToSegment(px, py, x1, y1, x2, y2));
+                cov = std::clamp(0.5f - (d - r), 0.0f, 1.0f);
+            } else if (kind == GlyphKind::Disc) {
+                const float d = std::hypot(px - center, py - center);
+                cov = std::clamp(0.5f - (d - paramA), 0.0f, 1.0f);
+            } else if (kind == GlyphKind::Ring) {
+                const float rMid = 0.5f * (paramA + paramB);
+                const float halfW = std::max(0.5f, 0.5f * (paramB - paramA));
+                const float d = std::abs(std::hypot(px - center, py - center) - rMid);
+                cov = std::clamp(0.5f - (d - halfW), 0.0f, 1.0f);
+            }
+            const uint8_t a = uint8_t(std::lround(cov * 255.0f));
+            row[ix * 4 + 0] = 255;
+            row[ix * 4 + 1] = 255;
+            row[ix * 4 + 2] = 255;
+            row[ix * 4 + 3] = a;
+        }
+    }
+
+    if (SDL_MUSTLOCK(surf)) SDL_UnlockSurface(surf);
+    SDL_Texture* tex = SDL_CreateTextureFromSurface(renderer_, surf);
+    SDL_DestroySurface(surf);
+    if (tex) {
+        SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+        SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
+        if (glyphCache_.size() > 128) {
+            for (auto& kv : glyphCache_) {
+                if (kv.second) SDL_DestroyTexture(kv.second);
+            }
+            glyphCache_.clear();
+        }
+        glyphCache_[key] = tex;
+    }
+    return tex;
+}
+
+void UiDraw::blitGlyphCentered(SDL_Texture* tex, float cx, float cy, SDL_Color color) {
+    if (!renderer_ || !tex || color.a == 0) return;
+    float tw = 0.0f;
+    float th = 0.0f;
+    SDL_GetTextureSize(tex, &tw, &th);
+    const float inv = 1.0f / textScale_;
+    const float lw = tw * inv;
+    const float lh = th * inv;
+    SDL_FRect dst{snapCoord(cx - lw * 0.5f), snapCoord(cy - lh * 0.5f), lw, lh};
+    SDL_SetTextureColorMod(tex, color.r, color.g, color.b);
+    SDL_SetTextureAlphaMod(tex, color.a);
+    SDL_RenderTexture(renderer_, tex, nullptr, &dst);
+    SDL_SetTextureColorMod(tex, 255, 255, 255);
+    SDL_SetTextureAlphaMod(tex, 255);
+}
+
+void UiDraw::drawCheckmark(float cx, float cy, float size, SDL_Color color) {
+    const int pxSize = std::max(8, int(std::lround(size * textScale_)));
+    blitGlyphCentered(glyphTexture(GlyphKind::Check, pxSize, 0.0f, 0.0f), cx, cy, color);
+}
+
+void UiDraw::drawChevron(float cx, float cy, float size, SDL_Color color) {
+    const int pxSize = std::max(8, int(std::lround(size * textScale_)));
+    blitGlyphCentered(glyphTexture(GlyphKind::Chevron, pxSize, 0.0f, 0.0f), cx, cy, color);
+}
+
+void UiDraw::drawRadioMark(float cx, float cy, float radius, bool exact,
+                           SDL_Color ringColor, SDL_Color dotColor, SDL_Color haloColor) {
+    if (exact && haloColor.a > 0) {
+        const float haloR = radius * 1.12f * textScale_;
+        const int haloPx = std::max(8, int(std::ceil(haloR * 2.0f)) + 2);
+        blitGlyphCentered(glyphTexture(GlyphKind::Disc, haloPx, haloR, 0.0f), cx, cy, haloColor);
+    }
+    const float outerR = (exact ? radius : radius * 0.90f) * textScale_;
+    const float strokePx = std::max(1.0f, (exact ? 0.95f : 1.35f) * textScale_);
+    const float innerR = std::max(0.5f, outerR - strokePx);
+    const int ringPx = std::max(8, int(std::ceil(outerR * 2.0f)) + 2);
+    blitGlyphCentered(glyphTexture(GlyphKind::Ring, ringPx, innerR, outerR), cx, cy, ringColor);
+    if (exact && dotColor.a > 0) {
+        const float dotR = std::max(1.4f, radius * 0.52f) * textScale_;
+        const int dotPx = std::max(6, int(std::ceil(dotR * 2.0f)) + 2);
+        blitGlyphCentered(glyphTexture(GlyphKind::Disc, dotPx, dotR, 0.0f), cx, cy, dotColor);
+    }
 }
 
 TTF_Font* UiDraw::fontFor(int size, bool bold) {
@@ -95,7 +320,7 @@ SDL_Texture* UiDraw::textTexture(const std::string& text, int size, SDL_Color co
     SDL_DestroySurface(surf);
     if (tex) {
         SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
-        SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_LINEAR);
+        SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
         // Prevent unbounded growth across long-lived game sessions / name entry edits.
         if (textCache_.size() > 1024) clearTextCache();
         textCache_[key] = tex;
@@ -117,7 +342,7 @@ void UiDraw::drawText(const std::string& text, float x, float y, int size,
     float dx = x;
     if (align == 1) dx -= tw * 0.5f;
     else if (align == 2) dx -= tw;
-    SDL_FRect dst{dx, y, tw, th};
+    SDL_FRect dst{snapCoord(dx), snapCoord(y), tw, th};
     SDL_SetTextureAlphaMod(tex, color.a);
     SDL_RenderTexture(renderer_, tex, nullptr, &dst);
     SDL_SetTextureAlphaMod(tex, 255);
@@ -348,19 +573,18 @@ void UiDraw::drawBackdropDim(float w, float h, Uint8 alpha) {
 void UiDraw::drawCardPanel(float x, float y, float w, float h, SDL_Color border) {
     if (!renderer_) return;
     SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
-    SDL_FRect shadow{x + 6.0f, y + 8.0f, w, h};
+    const SDL_FRect p = snapRect(SDL_FRect{x, y, w, h});
+    const SDL_FRect shadow = snapRect(SDL_FRect{p.x + 6.0f, p.y + 8.0f, p.w, p.h});
     SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 125);
     SDL_RenderFillRect(renderer_, &shadow);
 
-    drawGradientRect(x, y, w, h, SDL_Color{22, 33, 52, 248}, SDL_Color{10, 16, 28, 250});
+    drawGradientRect(p.x, p.y, p.w, p.h, SDL_Color{22, 33, 52, 248}, SDL_Color{10, 16, 28, 250});
 
-    SDL_FRect outer{x, y, w, h};
-    SDL_SetRenderDrawColor(renderer_, border.r, border.g, border.b, border.a);
-    SDL_RenderRect(renderer_, &outer);
-
-    SDL_FRect inner{x + 1.0f, y + 1.0f, std::max(1.0f, w - 2.0f), std::max(1.0f, h - 2.0f)};
-    SDL_SetRenderDrawColor(renderer_, 255, 255, 255, 28);
-    SDL_RenderRect(renderer_, &inner);
+    strokeRect(p, border, 1.0f);
+    const float bt = borderThickness(1.0f);
+    const SDL_FRect inner{p.x + bt, p.y + bt,
+                          std::max(1.0f, p.w - 2.0f * bt), std::max(1.0f, p.h - 2.0f * bt)};
+    strokeRect(inner, SDL_Color{255, 255, 255, 28}, 1.0f);
 }
 
 void UiDraw::drawModernButton(const SDL_FRect& r, const std::string& label, int fontSize,
@@ -394,37 +618,42 @@ void UiDraw::drawModernButton(const SDL_FRect& r, const std::string& label, int 
         txt = SDL_Color{255, 255, 255, 255};
     }
 
-    drawGradientRect(r.x, r.y, r.w, r.h, top, bottom);
-    SDL_SetRenderDrawColor(renderer_, border.r, border.g, border.b, border.a);
-    SDL_RenderRect(renderer_, &r);
-    SDL_SetRenderDrawColor(renderer_, 255, 255, 255, disabled ? 10 : (hover ? 52 : 28));
-    SDL_RenderLine(renderer_, r.x + 1.0f, r.y + 1.0f, r.x + r.w - 1.0f, r.y + 1.0f);
+    const SDL_FRect sr = snapRect(r);
+    const float bt = borderThickness(1.0f);
+    drawGradientRect(sr.x, sr.y, sr.w, sr.h, top, bottom);
+    strokeRect(sr, border, 1.0f);
+    drawHLine(sr.x + bt, sr.x + sr.w - bt, sr.y + bt,
+              SDL_Color{255, 255, 255, Uint8(disabled ? 10 : (hover ? 52 : 28))}, 1.0f);
 
     const float lh = lineHeight(fontSize);
-    const float ty = r.y + (r.h - lh) * 0.5f - 0.5f;
-    drawText(label, r.x + r.w * 0.5f, ty, fontSize, txt, 1);
+    const float ty = sr.y + (sr.h - lh) * 0.5f;
+    drawText(label, sr.x + sr.w * 0.5f, ty, fontSize, txt, 1);
 }
 
 void UiDraw::drawModernCheckbox(const SDL_FRect& r, const std::string& label, int fontSize,
                                 bool checked, bool hover) {
     if (!renderer_) return;
-    const float box = std::min(16.0f, std::max(12.0f, float(fontSize) * 1.1f));
-    const SDL_FRect b{r.x + 2.0f, r.y + (r.h - box) * 0.5f, box, box};
-    SDL_SetRenderDrawColor(renderer_, checked ? 45 : 18, checked ? 118 : 26, checked ? 196 : 40, 255);
+    SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+    const float box = snapSize(std::min(16.0f, std::max(12.0f, float(fontSize) * 1.1f)), 10.0f);
+    const SDL_FRect b{snapCoord(r.x + 2.0f), snapCoord(r.y + (r.h - box) * 0.5f), box, box};
+
+    SDL_Color fillCol = checked
+        ? (hover ? SDL_Color{56, 134, 218, 255} : SDL_Color{45, 118, 196, 255})
+        : (hover ? SDL_Color{26, 38, 58, 255} : SDL_Color{18, 26, 40, 255});
+    SDL_SetRenderDrawColor(renderer_, fillCol.r, fillCol.g, fillCol.b, fillCol.a);
     SDL_RenderFillRect(renderer_, &b);
-    SDL_SetRenderDrawColor(renderer_, hover ? 140 : 88, hover ? 200 : 132,
-                           hover ? 255 : 182, 255);
-    SDL_RenderRect(renderer_, &b);
+
+    const SDL_Color borderCol = hover ? SDL_Color{140, 200, 255, 255}
+                                      : (checked ? SDL_Color{110, 178, 245, 255}
+                                                 : SDL_Color{88, 132, 182, 255});
+    strokeRect(b, borderCol, 1.0f);
 
     if (checked) {
-        SDL_SetRenderDrawColor(renderer_, 240, 248, 255, 255);
-        SDL_RenderLine(renderer_, b.x + box * 0.22f, b.y + box * 0.52f,
-                       b.x + box * 0.44f, b.y + box * 0.76f);
-        SDL_RenderLine(renderer_, b.x + box * 0.44f, b.y + box * 0.76f,
-                       b.x + box * 0.80f, b.y + box * 0.26f);
+        drawCheckmark(b.x + b.w * 0.5f, b.y + b.h * 0.5f, box * 0.92f,
+                      SDL_Color{245, 250, 255, 255});
     }
 
-    const float ty = r.y + (r.h - lineHeight(fontSize)) * 0.5f - 0.5f;
+    const float ty = r.y + (r.h - lineHeight(fontSize)) * 0.5f;
     drawText(label, b.x + box + 8.0f, ty, fontSize,
              hover ? SDL_Color{255, 255, 255, 255} : SDL_Color{212, 224, 240, 255});
 }
@@ -432,22 +661,26 @@ void UiDraw::drawModernCheckbox(const SDL_FRect& r, const std::string& label, in
 void UiDraw::drawModernTab(const SDL_FRect& r, const std::string& label, int fontSize,
                            bool active, bool hover) {
     if (!renderer_) return;
+    SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+    const SDL_FRect sr = snapRect(r);
+    SDL_Color border;
     if (active) {
-        drawGradientRect(r.x, r.y, r.w, r.h, SDL_Color{45, 96, 162, 255}, SDL_Color{26, 56, 98, 255});
-        SDL_SetRenderDrawColor(renderer_, 120, 190, 255, 255);
+        drawGradientRect(sr.x, sr.y, sr.w, sr.h, SDL_Color{45, 96, 162, 255}, SDL_Color{26, 56, 98, 255});
+        border = SDL_Color{120, 190, 255, 255};
     } else {
-        drawGradientRect(r.x, r.y, r.w, r.h,
+        drawGradientRect(sr.x, sr.y, sr.w, sr.h,
                          hover ? SDL_Color{32, 48, 72, 245} : SDL_Color{20, 30, 46, 235},
                          hover ? SDL_Color{22, 34, 52, 245} : SDL_Color{14, 20, 32, 235});
-        SDL_SetRenderDrawColor(renderer_, hover ? 96 : 58, hover ? 140 : 82, hover ? 196 : 114, 230);
+        border = SDL_Color{Uint8(hover ? 96 : 58), Uint8(hover ? 140 : 82), Uint8(hover ? 196 : 114), 230};
     }
-    SDL_RenderRect(renderer_, &r);
+    strokeRect(sr, border, 1.0f);
     if (active) {
-        SDL_SetRenderDrawColor(renderer_, 130, 210, 255, 255);
-        SDL_RenderLine(renderer_, r.x + 2.0f, r.y + r.h - 2.0f, r.x + r.w - 2.0f, r.y + r.h - 2.0f);
+        const float bt = borderThickness(1.0f);
+        drawHLine(sr.x + bt * 2.0f, sr.x + sr.w - bt * 2.0f, sr.y + sr.h - bt * 2.0f,
+                  SDL_Color{130, 210, 255, 255}, 1.0f);
     }
-    const float ty = r.y + (r.h - lineHeight(fontSize)) * 0.5f - 0.5f;
-    drawText(label, r.x + r.w * 0.5f, ty, fontSize,
+    const float ty = sr.y + (sr.h - lineHeight(fontSize)) * 0.5f;
+    drawText(label, sr.x + sr.w * 0.5f, ty, fontSize,
              active ? SDL_Color{250, 253, 255, 255}
                     : (hover ? SDL_Color{230, 240, 252, 255} : SDL_Color{176, 194, 218, 255}),
              1);
@@ -457,10 +690,10 @@ void UiDraw::drawModernBadge(const SDL_FRect& r, const std::string& label, int f
                              SDL_Color fill, SDL_Color border, SDL_Color textColor) {
     if (!renderer_) return;
     SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+    const SDL_FRect sr = snapRect(r);
     SDL_SetRenderDrawColor(renderer_, fill.r, fill.g, fill.b, fill.a);
-    SDL_RenderFillRect(renderer_, &r);
-    SDL_SetRenderDrawColor(renderer_, border.r, border.g, border.b, border.a);
-    SDL_RenderRect(renderer_, &r);
-    const float ty = r.y + (r.h - lineHeight(fontSize)) * 0.5f - 0.5f;
-    drawText(label, r.x + r.w * 0.5f, ty, fontSize, textColor, 1);
+    SDL_RenderFillRect(renderer_, &sr);
+    strokeRect(sr, border, 1.0f);
+    const float ty = sr.y + (sr.h - lineHeight(fontSize)) * 0.5f;
+    drawText(label, sr.x + sr.w * 0.5f, ty, fontSize, textColor, 1);
 }

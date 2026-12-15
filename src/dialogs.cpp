@@ -135,10 +135,10 @@ void drawSubPanel(UiDraw& ui, const SDL_FRect& r,
     SDL_Renderer* ren = ui.renderer();
     if (!ren) return;
     SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
+    const SDL_FRect sr = ui.snapRect(r);
     SDL_SetRenderDrawColor(ren, fill.r, fill.g, fill.b, fill.a);
-    SDL_RenderFillRect(ren, &r);
-    SDL_SetRenderDrawColor(ren, border.r, border.g, border.b, border.a);
-    SDL_RenderRect(ren, &r);
+    SDL_RenderFillRect(ren, &sr);
+    ui.strokeRect(sr, border, 1.0f);
 }
 
 void popUtf8Char(std::string& s) {
@@ -216,14 +216,11 @@ void drawHeaderBand(UiDraw& ui, const SDL_FRect& panel, float headerH,
                     const std::string& title, int titleSize,
                     const std::string& subtitle = {}, int subSize = 11,
                     float rightReservedW = 0.0f, float pad = 16.0f) {
-    ui.drawGradientRect(panel.x + 2.0f, panel.y + 2.0f,
-                        std::max(1.0f, panel.w - 4.0f), headerH,
+    const float bt = ui.borderThickness(1.0f);
+    ui.drawGradientRect(panel.x + bt * 2.0f, panel.y + bt * 2.0f,
+                        std::max(1.0f, panel.w - bt * 4.0f), headerH,
                         SDL_Color{30, 50, 82, 185}, SDL_Color{16, 26, 44, 40});
-    if (SDL_Renderer* ren = ui.renderer()) {
-        SDL_SetRenderDrawColor(ren, kDividerColor.r, kDividerColor.g, kDividerColor.b, kDividerColor.a);
-        SDL_RenderLine(ren, panel.x + pad, panel.y + headerH,
-                       panel.x + panel.w - pad, panel.y + headerH);
-    }
+    ui.drawHLine(panel.x + pad, panel.x + panel.w - pad, panel.y + headerH, kDividerColor, 1.0f);
 
     const float maxTextW = std::max(60.0f, panel.w - pad * 2.0f - rightReservedW);
     int sz = titleSize;
@@ -970,18 +967,15 @@ void drawStatisticsChart(UiDraw& ui, const SDL_FRect& area, bool comboChart,
         const float y = plot.y + plot.h * (1.0f - frac);
         const long long tickVal = (yMax / 4) * step;
         if (step > 0 && step < 4) {
-            SDL_SetRenderDrawColor(ren, 52, 76, 108, 120);
-            SDL_RenderLine(ren, plot.x, y, plot.x + plot.w, y);
+            ui.drawHLine(plot.x, plot.x + plot.w, y, SDL_Color{52, 76, 108, 120}, 1.0f);
         } else {
-            SDL_SetRenderDrawColor(ren, 82, 118, 162, 190);
-            SDL_RenderLine(ren, plot.x, y, plot.x + plot.w, y);
+            ui.drawHLine(plot.x, plot.x + plot.w, y, SDL_Color{82, 118, 162, 190}, 1.0f);
         }
         const float lh = ui.lineHeight(axisSz);
         drawFittedText(ui, std::to_string(tickVal), plot.x - 8.0f, y - lh * 0.5f,
                        std::max(12.0f, leftMargin - 10.0f), axisSz, 7, kMutedColor, 2);
     }
-    SDL_SetRenderDrawColor(ren, 82, 118, 162, 190);
-    SDL_RenderLine(ren, plot.x, plot.y, plot.x, plot.y + plot.h);
+    ui.drawVLine(plot.x, plot.y, plot.y + plot.h, SDL_Color{82, 118, 162, 190}, 1.0f);
 
     if (!bars.empty()) {
         const float slotW = plot.w / float(bars.size());
@@ -1008,10 +1002,9 @@ void drawStatisticsChart(UiDraw& ui, const SDL_FRect& area, bool comboChart,
                     Uint8(b.color.b * 2 / 3),
                     255
                 };
-                ui.drawGradientRect(bx, by, barW, bh, topCol, botCol);
-                SDL_SetRenderDrawColor(ren, 235, 245, 255, 110);
-                SDL_FRect barRect{bx, by, barW, bh};
-                SDL_RenderRect(ren, &barRect);
+                const SDL_FRect barRect = ui.snapRect(SDL_FRect{bx, by, barW, bh});
+                ui.drawGradientRect(barRect.x, barRect.y, barRect.w, barRect.h, topCol, botCol);
+                ui.strokeRect(barRect, SDL_Color{235, 245, 255, 110}, 1.0f);
 
                 const std::string valStr = std::to_string(b.count);
                 const float vLh = ui.lineHeight(valSz);
@@ -1152,11 +1145,8 @@ void drawStatisticsScreen(UiDraw& ui, int viewW, int viewH,
             ui.drawText(heading, card.x + cPad, card.y + (l.compact ? 8.0f : 12.0f),
                         headSz, kAccentColor);
             const float headH = l.compact ? 26.0f : 34.0f;
-            if (SDL_Renderer* ren = ui.renderer()) {
-                SDL_SetRenderDrawColor(ren, kDividerColor.r, kDividerColor.g, kDividerColor.b, 110);
-                SDL_RenderLine(ren, card.x + cPad, card.y + headH,
-                               card.x + card.w - cPad, card.y + headH);
-            }
+            ui.drawHLine(card.x + cPad, card.x + card.w - cPad, card.y + headH,
+                         SDL_Color{kDividerColor.r, kDividerColor.g, kDividerColor.b, 110}, 1.0f);
             const float listTop = card.y + headH + 6.0f;
             const float availH = std::max(40.0f, card.y + card.h - 8.0f - listTop);
             const float rowStep = availH / 6.0f;
@@ -1231,11 +1221,8 @@ void drawHighscoresScreen(UiDraw& ui, int viewW, int viewH,
                           l.tableRect.w - 2.0f, tblHdrH};
     ui.drawGradientRect(hdrRect.x, hdrRect.y, hdrRect.w, hdrRect.h,
                         SDL_Color{34, 54, 86, 240}, SDL_Color{22, 36, 60, 240});
-    if (ren) {
-        SDL_SetRenderDrawColor(ren, kDividerColor.r, kDividerColor.g, kDividerColor.b, 190);
-        SDL_RenderLine(ren, l.tableRect.x, l.tableRect.y + tblHdrH,
-                       l.tableRect.x + l.tableRect.w, l.tableRect.y + tblHdrH);
-    }
+    ui.drawHLine(l.tableRect.x, l.tableRect.x + l.tableRect.w, l.tableRect.y + tblHdrH,
+                 SDL_Color{kDividerColor.r, kDividerColor.g, kDividerColor.b, 190}, 1.0f);
 
     const float colRankX = l.tableRect.x + 10.0f;
     const float colRankW = l.tableRect.w * 0.11f;
@@ -1299,8 +1286,7 @@ void drawHighscoresScreen(UiDraw& ui, int viewW, int viewH,
             }
             SDL_RenderFillRect(ren, &rr);
             if (isHighlighted) {
-                SDL_SetRenderDrawColor(ren, 118, 198, 255, 220);
-                SDL_RenderRect(ren, &rr);
+                ui.strokeRect(rr, SDL_Color{118, 198, 255, 220}, 1.0f);
             }
         }
 
@@ -1372,11 +1358,9 @@ void drawNameEntryScreen(UiDraw& ui, int viewW, int viewH,
                    l.summaryBox.x + halfW * 0.5f, valY, halfW - 18.0f,
                    valSz, 11, kAccentColor, 1);
 
-    if (SDL_Renderer* ren = ui.renderer()) {
-        SDL_SetRenderDrawColor(ren, kDividerColor.r, kDividerColor.g, kDividerColor.b, 140);
-        SDL_RenderLine(ren, l.summaryBox.x + halfW, l.summaryBox.y + 10.0f,
-                       l.summaryBox.x + halfW, l.summaryBox.y + l.summaryBox.h - 10.0f);
-    }
+    ui.drawVLine(l.summaryBox.x + halfW, l.summaryBox.y + 10.0f,
+                 l.summaryBox.y + l.summaryBox.h - 10.0f,
+                 SDL_Color{kDividerColor.r, kDividerColor.g, kDividerColor.b, 140}, 1.0f);
 
     ui.drawText("SCORE ACHIEVED", l.summaryBox.x + halfW * 1.5f, topY, lblSz, kSubtitleColor, 1);
     drawFittedText(ui, std::to_string(data.pendingScore) + " Points",
@@ -1546,13 +1530,11 @@ void drawCustomModeScreen(UiDraw& ui, int viewW, int viewH,
     ui.drawText("Jokers & Weights (0-10)", l.rightCol.x + colPad,
                 l.rightCol.y + (l.compact ? 5.0f : 8.0f), secSz, kAccentColor);
 
-    if (SDL_Renderer* ren = ui.renderer()) {
+    {
         const float divY = l.leftCol.y + (l.compact ? 23.0f : 31.0f);
-        SDL_SetRenderDrawColor(ren, kDividerColor.r, kDividerColor.g, kDividerColor.b, 120);
-        SDL_RenderLine(ren, l.leftCol.x + colPad, divY,
-                       l.leftCol.x + l.leftCol.w - colPad, divY);
-        SDL_RenderLine(ren, l.rightCol.x + colPad, divY,
-                       l.rightCol.x + l.rightCol.w - colPad, divY);
+        const SDL_Color divCol{kDividerColor.r, kDividerColor.g, kDividerColor.b, 120};
+        ui.drawHLine(l.leftCol.x + colPad, l.leftCol.x + l.leftCol.w - colPad, divY, divCol, 1.0f);
+        ui.drawHLine(l.rightCol.x + colPad, l.rightCol.x + l.rightCol.w - colPad, divY, divCol, 1.0f);
     }
 
     const int lblSz = l.compact ? 11 : 13;
@@ -1742,14 +1724,12 @@ void drawHintScreen(UiDraw& ui, const Assets& assets, int viewW, int viewH,
     const HintLayout l = makeHintLayout(viewW, viewH, hasImg);
 
     ui.drawCardPanel(l.panel.x, l.panel.y, l.panel.w, l.panel.h);
-    ui.drawGradientRect(l.panel.x + 2.0f, l.panel.y + 2.0f,
-                        std::max(1.0f, l.panel.w - 4.0f), l.headerH,
+    const float bt = ui.borderThickness(1.0f);
+    ui.drawGradientRect(l.panel.x + bt * 2.0f, l.panel.y + bt * 2.0f,
+                        std::max(1.0f, l.panel.w - bt * 4.0f), l.headerH,
                         SDL_Color{30, 52, 86, 185}, SDL_Color{16, 26, 44, 40});
-    if (SDL_Renderer* ren = ui.renderer()) {
-        SDL_SetRenderDrawColor(ren, kDividerColor.r, kDividerColor.g, kDividerColor.b, kDividerColor.a);
-        SDL_RenderLine(ren, l.panel.x + l.pad, l.panel.y + l.headerH,
-                       l.panel.x + l.panel.w - l.pad, l.panel.y + l.headerH);
-    }
+    ui.drawHLine(l.panel.x + l.pad, l.panel.x + l.panel.w - l.pad, l.panel.y + l.headerH,
+                 kDividerColor, 1.0f);
 
     ui.drawModernBadge(l.badge, "HINT", l.compact ? 10 : 11,
                        SDL_Color{36, 86, 152, 235},

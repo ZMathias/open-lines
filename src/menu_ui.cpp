@@ -1,7 +1,6 @@
 #include "menu_ui.h"
 
 #include <algorithm>
-#include <array>
 #include <cctype>
 #include <cmath>
 #include <utility>
@@ -13,7 +12,6 @@ constexpr float kPanelPadX = 4.0f;
 constexpr float kPanelPadY = 4.0f;
 constexpr float kViewportMargin = 2.0f;
 constexpr float kGutterW = 24.0f;
-constexpr float kPi = 3.14159265358979323846f;
 
 enum class CheckKind {
     None,
@@ -28,120 +26,6 @@ float measureText(UiDraw& ui, const std::string& text, int size) {
     if (w > 0.0f) return w;
     // Fallback for fontless headless runs so layout/hitboxes keep realistic geometry.
     return float(text.size()) * float(size) * 0.56f;
-}
-
-SDL_FColor toFColor(SDL_Color c) {
-    return SDL_FColor{
-        float(c.r) / 255.0f,
-        float(c.g) / 255.0f,
-        float(c.b) / 255.0f,
-        float(c.a) / 255.0f
-    };
-}
-
-void fillDisc(SDL_Renderer* renderer, float cx, float cy, float radius, SDL_Color color) {
-    if (!renderer || radius <= 0.0f) return;
-    constexpr int kSegs = 18;
-    std::array<SDL_Vertex, kSegs + 2> verts{};
-    std::array<int, kSegs * 3> indices{};
-    const SDL_FColor fc = toFColor(color);
-    verts[0].position = SDL_FPoint{cx, cy};
-    verts[0].color = fc;
-    for (int i = 0; i <= kSegs; ++i) {
-        const float angle = (2.0f * kPi * float(i)) / float(kSegs);
-        verts[i + 1].position = SDL_FPoint{
-            cx + std::cos(angle) * radius,
-            cy + std::sin(angle) * radius
-        };
-        verts[i + 1].color = fc;
-    }
-    for (int i = 0; i < kSegs; ++i) {
-        indices[i * 3 + 0] = 0;
-        indices[i * 3 + 1] = i + 1;
-        indices[i * 3 + 2] = i + 2;
-    }
-    SDL_RenderGeometry(renderer, nullptr, verts.data(), int(verts.size()),
-                       indices.data(), int(indices.size()));
-}
-
-void strokeRing(SDL_Renderer* renderer, float cx, float cy,
-                float innerR, float outerR, SDL_Color color) {
-    if (!renderer || outerR <= innerR) return;
-    constexpr int kSegs = 20;
-    std::array<SDL_Vertex, (kSegs + 1) * 2> verts{};
-    std::array<int, kSegs * 6> indices{};
-    const SDL_FColor fc = toFColor(color);
-    for (int i = 0; i <= kSegs; ++i) {
-        const float angle = (2.0f * kPi * float(i)) / float(kSegs);
-        const float ca = std::cos(angle);
-        const float sa = std::sin(angle);
-        verts[i * 2 + 0].position = SDL_FPoint{cx + ca * innerR, cy + sa * innerR};
-        verts[i * 2 + 0].color = fc;
-        verts[i * 2 + 1].position = SDL_FPoint{cx + ca * outerR, cy + sa * outerR};
-        verts[i * 2 + 1].color = fc;
-    }
-    for (int i = 0; i < kSegs; ++i) {
-        const int a = i * 2;
-        const int b = a + 1;
-        const int c = (i + 1) * 2;
-        const int d = c + 1;
-        indices[i * 6 + 0] = a;
-        indices[i * 6 + 1] = b;
-        indices[i * 6 + 2] = c;
-        indices[i * 6 + 3] = b;
-        indices[i * 6 + 4] = d;
-        indices[i * 6 + 5] = c;
-    }
-    SDL_RenderGeometry(renderer, nullptr, verts.data(), int(verts.size()),
-                       indices.data(), int(indices.size()));
-}
-
-void drawThickSegment(SDL_Renderer* renderer, float x0, float y0, float x1, float y1,
-                      float halfWidth, SDL_Color color) {
-    if (!renderer) return;
-    const float dx = x1 - x0;
-    const float dy = y1 - y0;
-    const float len = std::hypot(dx, dy);
-    if (len < 1e-4f) return;
-    const float nx = (-dy / len) * halfWidth;
-    const float ny = (dx / len) * halfWidth;
-    const SDL_FColor fc = toFColor(color);
-    SDL_Vertex v[4] = {};
-    v[0].position = SDL_FPoint{x0 + nx, y0 + ny};
-    v[1].position = SDL_FPoint{x0 - nx, y0 - ny};
-    v[2].position = SDL_FPoint{x1 - nx, y1 - ny};
-    v[3].position = SDL_FPoint{x1 + nx, y1 + ny};
-    for (auto& vert : v) vert.color = fc;
-    const int idx[6] = {0, 1, 2, 0, 2, 3};
-    SDL_RenderGeometry(renderer, nullptr, v, 4, idx, 6);
-}
-
-void drawCheckGlyph(SDL_Renderer* renderer, float cx, float cy, SDL_Color color) {
-    const float x0 = cx - 3.7f;
-    const float y0 = cy + 0.2f;
-    const float x1 = cx - 1.0f;
-    const float y1 = cy + 3.0f;
-    const float x2 = cx + 4.1f;
-    const float y2 = cy - 2.9f;
-    constexpr float hw = 0.85f;
-    drawThickSegment(renderer, x0, y0, x1, y1, hw, color);
-    drawThickSegment(renderer, x1, y1, x2, y2, hw, color);
-    fillDisc(renderer, x0, y0, hw, color);
-    fillDisc(renderer, x1, y1, hw, color);
-    fillDisc(renderer, x2, y2, hw, color);
-}
-
-void drawChevronGlyph(SDL_Renderer* renderer, float cx, float cy, SDL_Color color) {
-    const float x0 = cx - 1.8f;
-    const float y0 = cy - 3.4f;
-    const float x1 = cx + 2.1f;
-    const float y1 = cy;
-    const float x2 = cx - 1.8f;
-    const float y2 = cy + 3.4f;
-    constexpr float hw = 0.78f;
-    drawThickSegment(renderer, x0, y0, x1, y1, hw, color);
-    drawThickSegment(renderer, x1, y1, x2, y2, hw, color);
-    fillDisc(renderer, x1, y1, hw, color);
 }
 
 CheckKind evalVolumePreset(bool on, float vol, int presetPct) {
@@ -426,7 +310,7 @@ void MenuBar::layoutTopBar(UiDraw& ui, int logicalW) {
     float x = minX;
     for (int i = 0; i < n; ++i) {
         const float w = textWidths[size_t(i)] + sidePad * 2.0f;
-        topRects_.push_back(SDL_FRect{x, 0.0f, w, float(MENU_BAR_H)});
+        topRects_.push_back(ui.snapRect(SDL_FRect{x, 0.0f, w, float(MENU_BAR_H)}));
         x += w + gap;
     }
 }
@@ -499,21 +383,26 @@ MenuLayout MenuBar::buildLayout(UiDraw& ui, int logicalW, int logicalH,
         if (y + h > maxBottom) y = std::max(minY, maxBottom - h);
         if (y < minY) y = minY;
 
-        const SDL_FRect panel{x, y, w, h};
+        const SDL_FRect panel = ui.snapRect(SDL_FRect{x, y, w, h});
         out.panels.push_back(panel);
 
-        float rowY = y + padY;
+        const float padX = ui.snapSize(kPanelPadX);
+        float rowY = panel.y + padY;
         for (int i = 0; i < int(items->size()); ++i) {
             const MenuEntry& e = (*items)[i];
             const float rowH = ((e.label == "-") ? kSepRowH : MENU_ROW_H) * scaleY;
+            const float nextY = rowY + rowH;
+            const float sy0 = ui.snapCoord(rowY);
+            const float sy1 = std::max(sy0 + 1.0f / ui.textScale(), ui.snapCoord(nextY));
             MenuHit hit;
-            hit.rect = SDL_FRect{x + kPanelPadX, rowY, std::max(1.0f, w - kPanelPadX * 2.0f), rowH};
+            hit.rect = SDL_FRect{panel.x + padX, sy0,
+                                 std::max(1.0f, panel.w - padX * 2.0f), sy1 - sy0};
             hit.path = prefix;
             hit.path.push_back(i);
             hit.entry = &e;
             hit.depth = depth;
             out.hits.push_back(hit);
-            rowY += rowH;
+            rowY = nextY;
         }
 
         if (depth + 1 >= int(menuPath_.size())) break;
@@ -547,22 +436,20 @@ void MenuBar::draw(UiDraw& ui, int logicalW, int logicalH,
     layoutTopBar(ui, logicalW);
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
 
-    const float vw = float(std::max(1, logicalW));
-    const float barH = float(MENU_BAR_H);
+    const float vw = ui.snapCoord(float(std::max(1, logicalW)));
+    const float barH = ui.snapSize(float(MENU_BAR_H));
+    const float bt = ui.borderThickness(1.0f);
 
     // Top glass ribbon surface.
     ui.drawGradientRect(0.0f, 0.0f, vw, barH,
                         SDL_Color{18, 28, 46, 248},
                         SDL_Color{10, 16, 28, 252});
-    SDL_SetRenderDrawColor(renderer, 120, 168, 226, 36);
-    SDL_RenderLine(renderer, 0.0f, 0.0f, vw, 0.0f);
-    SDL_SetRenderDrawColor(renderer, 255, 255, 255, 16);
-    SDL_RenderLine(renderer, 0.0f, barH - 2.0f, vw, barH - 2.0f);
-    SDL_SetRenderDrawColor(renderer, 66, 106, 158, 225);
-    SDL_RenderLine(renderer, 0.0f, barH - 1.0f, vw, barH - 1.0f);
+    ui.drawHLine(0.0f, vw, 0.0f, SDL_Color{120, 168, 226, 36}, 1.0f);
+    ui.drawHLine(0.0f, vw, barH - 2.0f * bt, SDL_Color{255, 255, 255, 16}, 1.0f);
+    ui.drawHLine(0.0f, vw, barH - bt, SDL_Color{66, 106, 158, 225}, 1.0f);
 
     const float labelH = ui.lineHeight(MENU_FONT);
-    const float topLabelY = (barH - labelH) * 0.5f - 0.5f;
+    const float topLabelY = (barH - labelH) * 0.5f;
 
     float lastTabRight = 8.0f;
     for (int i = 0; i < int(model_.size()) && i < int(topRects_.size()); ++i) {
@@ -572,25 +459,27 @@ void MenuBar::draw(UiDraw& ui, int logicalW, int logicalH,
         const bool hover = pointInRect(mouseX, mouseY, r);
 
         if (open || hover) {
-            const SDL_FRect pill{r.x + 1.0f, 3.0f, std::max(4.0f, r.w - 2.0f), barH - 6.0f};
+            const SDL_FRect pill = ui.snapRect(SDL_FRect{
+                r.x + 1.0f, 3.0f, std::max(4.0f, r.w - 2.0f), barH - 6.0f});
+            SDL_Color pillBorder;
             if (open) {
                 ui.drawGradientRect(pill.x, pill.y, pill.w, pill.h,
                                     SDL_Color{46, 102, 174, 246},
                                     SDL_Color{26, 58, 106, 248});
-                SDL_SetRenderDrawColor(renderer, 114, 180, 248, 242);
+                pillBorder = SDL_Color{114, 180, 248, 242};
             } else {
                 ui.drawGradientRect(pill.x, pill.y, pill.w, pill.h,
                                     SDL_Color{34, 56, 88, 236},
                                     SDL_Color{20, 34, 56, 242});
-                SDL_SetRenderDrawColor(renderer, 88, 142, 210, 210);
+                pillBorder = SDL_Color{88, 142, 210, 210};
             }
-            SDL_RenderRect(renderer, &pill);
-            SDL_SetRenderDrawColor(renderer, 195, 228, 255, open ? 65 : 34);
-            SDL_RenderLine(renderer, pill.x + 1.0f, pill.y + 1.0f,
-                           pill.x + pill.w - 1.0f, pill.y + 1.0f);
+            ui.strokeRect(pill, pillBorder, 1.0f);
+            ui.drawHLine(pill.x + bt, pill.x + pill.w - bt, pill.y + bt,
+                         SDL_Color{195, 228, 255, Uint8(open ? 65 : 34)}, 1.0f);
 
-            const SDL_FRect accent{pill.x + 3.0f, pill.y + pill.h - 2.0f,
-                                   std::max(1.0f, pill.w - 6.0f), 2.0f};
+            const SDL_FRect accent = ui.snapRect(SDL_FRect{
+                pill.x + 3.0f, pill.y + pill.h - 2.0f * bt,
+                std::max(1.0f, pill.w - 6.0f), 2.0f * bt});
             SDL_SetRenderDrawColor(renderer,
                                    open ? 124 : 96,
                                    open ? 204 : 168,
@@ -613,17 +502,17 @@ void MenuBar::draw(UiDraw& ui, int logicalW, int logicalH,
         if (sw + 14.0f <= avail) {
             const float pillW = sw + 14.0f;
             const float pillH = 20.0f;
-            const SDL_FRect pill{vw - 8.0f - pillW, (barH - pillH) * 0.5f, pillW, pillH};
+            const SDL_FRect pill = ui.snapRect(SDL_FRect{
+                vw - 8.0f - pillW, (barH - pillH) * 0.5f, pillW, pillH});
             ui.drawGradientRect(pill.x, pill.y, pill.w, pill.h,
                                 SDL_Color{20, 31, 50, 200},
                                 SDL_Color{13, 21, 34, 210});
-            SDL_SetRenderDrawColor(renderer, 66, 98, 142, 165);
-            SDL_RenderRect(renderer, &pill);
-            const float sy = pill.y + (pill.h - ui.lineHeight(kStatusFont)) * 0.5f - 0.5f;
+            ui.strokeRect(pill, SDL_Color{66, 98, 142, 165}, 1.0f);
+            const float sy = pill.y + (pill.h - ui.lineHeight(kStatusFont)) * 0.5f;
             ui.drawText(rightStatus, pill.x + pill.w * 0.5f, sy, kStatusFont,
                         SDL_Color{164, 190, 222, 255}, 1);
         } else if (sw <= avail) {
-            const float sy = (barH - ui.lineHeight(kStatusFont)) * 0.5f - 0.5f;
+            const float sy = (barH - ui.lineHeight(kStatusFont)) * 0.5f;
             ui.drawText(rightStatus, vw - 8.0f, sy, kStatusFont,
                         SDL_Color{150, 176, 208, 240}, 2);
         }
@@ -642,10 +531,10 @@ void MenuBar::draw(UiDraw& ui, int logicalW, int logicalH,
         const SDL_FRect& p = layout.panels[depth];
 
         // Soft layered glass shadow.
-        SDL_FRect shadowFar{p.x + 5.0f, p.y + 7.0f, p.w, p.h};
+        const SDL_FRect shadowFar = ui.snapRect(SDL_FRect{p.x + 5.0f, p.y + 7.0f, p.w, p.h});
         SDL_SetRenderDrawColor(renderer, 0, 0, 0, 72);
         SDL_RenderFillRect(renderer, &shadowFar);
-        SDL_FRect shadowNear{p.x + 2.0f, p.y + 3.0f, p.w, p.h};
+        const SDL_FRect shadowNear = ui.snapRect(SDL_FRect{p.x + 2.0f, p.y + 3.0f, p.w, p.h});
         SDL_SetRenderDrawColor(renderer, 0, 0, 0, 118);
         SDL_RenderFillRect(renderer, &shadowNear);
 
@@ -653,15 +542,13 @@ void MenuBar::draw(UiDraw& ui, int logicalW, int logicalH,
         ui.drawGradientRect(p.x, p.y, p.w, p.h,
                             SDL_Color{22, 34, 54, 248},
                             SDL_Color{11, 18, 32, 252});
-        SDL_SetRenderDrawColor(renderer, 78, 124, 184, 238);
-        SDL_RenderRect(renderer, &p);
+        ui.strokeRect(p, SDL_Color{78, 124, 184, 238}, 1.0f);
 
-        SDL_FRect inner{p.x + 1.0f, p.y + 1.0f,
-                        std::max(1.0f, p.w - 2.0f), std::max(1.0f, p.h - 2.0f)};
-        SDL_SetRenderDrawColor(renderer, 255, 255, 255, 24);
-        SDL_RenderRect(renderer, &inner);
-        SDL_SetRenderDrawColor(renderer, 148, 202, 255, 42);
-        SDL_RenderLine(renderer, inner.x, inner.y, inner.x + inner.w - 1.0f, inner.y);
+        const SDL_FRect inner{p.x + bt, p.y + bt,
+                              std::max(1.0f, p.w - 2.0f * bt), std::max(1.0f, p.h - 2.0f * bt)};
+        ui.strokeRect(inner, SDL_Color{255, 255, 255, 24}, 1.0f);
+        ui.drawHLine(inner.x, inner.x + inner.w, inner.y,
+                     SDL_Color{148, 202, 255, 42}, 1.0f);
 
         for (const MenuHit& hit : layout.hits) {
             if (hit.depth != depth) continue;
@@ -669,11 +556,11 @@ void MenuBar::draw(UiDraw& ui, int logicalW, int logicalH,
             const SDL_FRect& r = hit.rect;
 
             if (e.label == "-") {
-                const float ly = r.y + r.h * 0.5f;
-                SDL_SetRenderDrawColor(renderer, 66, 94, 132, 165);
-                SDL_RenderLine(renderer, r.x + 8.0f, ly, r.x + r.w - 8.0f, ly);
-                SDL_SetRenderDrawColor(renderer, 255, 255, 255, 14);
-                SDL_RenderLine(renderer, r.x + 8.0f, ly + 1.0f, r.x + r.w - 8.0f, ly + 1.0f);
+                const float ly = ui.snapCoord(r.y + r.h * 0.5f);
+                ui.drawHLine(r.x + 8.0f, r.x + r.w - 8.0f, ly,
+                             SDL_Color{66, 94, 132, 165}, 1.0f);
+                ui.drawHLine(r.x + 8.0f, r.x + r.w - 8.0f, ly + bt,
+                             SDL_Color{255, 255, 255, 14}, 1.0f);
                 continue;
             }
 
@@ -688,17 +575,16 @@ void MenuBar::draw(UiDraw& ui, int logicalW, int logicalH,
                 ui.drawGradientRect(r.x, r.y, r.w, r.h,
                                     SDL_Color{46, 102, 174, 245},
                                     SDL_Color{28, 66, 124, 248});
-                SDL_SetRenderDrawColor(renderer, 112, 178, 248, 225);
-                SDL_RenderRect(renderer, &r);
-                SDL_FRect bar{r.x + 1.0f, r.y + 3.0f, 2.0f, std::max(1.0f, r.h - 6.0f)};
+                ui.strokeRect(r, SDL_Color{112, 178, 248, 225}, 1.0f);
+                const SDL_FRect bar = ui.snapRect(SDL_FRect{
+                    r.x + bt, r.y + 3.0f, 2.0f, std::max(1.0f, r.h - 6.0f)});
                 SDL_SetRenderDrawColor(renderer, 134, 210, 255, 255);
                 SDL_RenderFillRect(renderer, &bar);
             } else if (activeBranch) {
                 ui.drawGradientRect(r.x, r.y, r.w, r.h,
                                     SDL_Color{30, 62, 108, 228},
                                     SDL_Color{22, 46, 84, 232});
-                SDL_SetRenderDrawColor(renderer, 84, 140, 210, 190);
-                SDL_RenderRect(renderer, &r);
+                ui.strokeRect(r, SDL_Color{84, 140, 210, 190}, 1.0f);
             }
 
             const SDL_Color textColor = !e.enabled ? SDL_Color{102, 114, 132, 255}
@@ -714,39 +600,37 @@ void MenuBar::draw(UiDraw& ui, int logicalW, int logicalH,
                                            : hover ? SDL_Color{255, 255, 255, 255}
                                                    : SDL_Color{132, 212, 255, 255};
                 if (chk == CheckKind::Check) {
-                    drawCheckGlyph(renderer, cx, cy, glyphColor);
+                    ui.drawCheckmark(cx, cy, 11.5f, glyphColor);
                 } else if (chk == CheckKind::RadioExact) {
                     const SDL_Color haloColor = hover ? SDL_Color{255, 255, 255, 44}
                                                       : SDL_Color{110, 195, 255, 52};
                     const SDL_Color ringColor = !e.enabled ? SDL_Color{96, 108, 126, 175}
                                               : hover ? SDL_Color{232, 246, 255, 220}
                                                       : SDL_Color{96, 172, 245, 195};
-                    fillDisc(renderer, cx, cy, 5.0f, haloColor);
-                    strokeRing(renderer, cx, cy, 3.6f, 4.5f, ringColor);
-                    fillDisc(renderer, cx, cy, 2.4f, glyphColor);
+                    ui.drawRadioMark(cx, cy, 4.5f, true, ringColor, glyphColor, haloColor);
                 } else if (chk == CheckKind::RadioApprox) {
                     const SDL_Color ringColor = !e.enabled ? SDL_Color{96, 108, 126, 175}
                                               : hover ? SDL_Color{245, 250, 255, 240}
                                                       : SDL_Color{116, 188, 246, 215};
-                    strokeRing(renderer, cx, cy, 2.6f, 4.0f, ringColor);
+                    ui.drawRadioMark(cx, cy, 4.4f, false, ringColor, glyphColor, SDL_Color{0, 0, 0, 0});
                 }
             }
 
-            const float textY = r.y + (r.h - labelH) * 0.5f - 0.5f;
+            const float textY = r.y + (r.h - labelH) * 0.5f;
             ui.drawText(displayLabel(e.label), r.x + kGutterW, textY, MENU_FONT, textColor);
 
             const std::string tag = entrySecondaryTag(e, state);
             if (!e.children.empty()) {
-                drawChevronGlyph(renderer, r.x + r.w - 10.0f, r.y + r.h * 0.5f, textColor);
+                ui.drawChevron(r.x + r.w - 10.0f, r.y + r.h * 0.5f, 10.0f, textColor);
                 if (!tag.empty()) {
-                    const float subY = r.y + (r.h - ui.lineHeight(subTagFont)) * 0.5f - 0.5f;
+                    const float subY = r.y + (r.h - ui.lineHeight(subTagFont)) * 0.5f;
                     const SDL_Color subColor = !e.enabled ? SDL_Color{82, 92, 108, 255}
                                              : hover ? SDL_Color{225, 238, 255, 248}
                                                      : SDL_Color{140, 164, 196, 235};
                     ui.drawText(tag, r.x + r.w - 20.0f, subY, subTagFont, subColor, 2);
                 }
             } else if (!tag.empty()) {
-                const float subY = r.y + (r.h - ui.lineHeight(tagFont)) * 0.5f - 0.5f;
+                const float subY = r.y + (r.h - ui.lineHeight(tagFont)) * 0.5f;
                 const SDL_Color subColor = !e.enabled ? SDL_Color{82, 92, 108, 255}
                                          : hover ? SDL_Color{225, 238, 255, 250}
                                                  : SDL_Color{138, 156, 184, 238};

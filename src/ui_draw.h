@@ -24,6 +24,20 @@ public:
     float textScale() const { return textScale_; }
     void clearTextCache();
 
+    float snapCoord(float v) const;
+    float snapSize(float v, float minPx = 1.0f) const;
+    SDL_FRect snapRect(const SDL_FRect& r) const;
+    float borderThickness(float logicalPx = 1.0f) const;
+
+    void drawHLine(float x0, float x1, float y, SDL_Color color, float thickness = 1.0f);
+    void drawVLine(float x, float y0, float y1, SDL_Color color, float thickness = 1.0f);
+    void strokeRect(const SDL_FRect& r, SDL_Color color, float thickness = 1.0f);
+
+    void drawCheckmark(float cx, float cy, float size, SDL_Color color);
+    void drawChevron(float cx, float cy, float size, SDL_Color color);
+    void drawRadioMark(float cx, float cy, float radius, bool exact,
+                       SDL_Color ringColor, SDL_Color dotColor, SDL_Color haloColor);
+
     SDL_Renderer* renderer() const { return renderer_; }
     const Assets* assets() const { return assets_; }
 
@@ -65,7 +79,16 @@ public:
                          SDL_Color fill, SDL_Color border, SDL_Color textColor);
 
 private:
+    enum class GlyphKind {
+        Check,
+        Chevron,
+        Disc,
+        Ring
+    };
+
     SDL_Texture* textTexture(const std::string& text, int size, SDL_Color color, bool bold = false);
+    SDL_Texture* glyphTexture(GlyphKind kind, int pxSize, float paramA, float paramB);
+    void blitGlyphCentered(SDL_Texture* tex, float cx, float cy, SDL_Color color);
 
     SDL_Renderer* renderer_ = nullptr;
     const Assets* assets_ = nullptr;
@@ -75,4 +98,5 @@ private:
     std::map<int, TTF_Font*> fonts_;
     std::map<int, TTF_Font*> boldFonts_;
     std::map<std::string, SDL_Texture*> textCache_;
+    std::map<std::string, SDL_Texture*> glyphCache_;
 };
