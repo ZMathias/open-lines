@@ -249,9 +249,9 @@ void BoardRenderer::drawMovePath(const Assets& assets, const std::vector<Cell>& 
                                  float animTime, bool reducedMotion) const {
     if (path.size() < 2) return;
     const AlsLayout& L = assets.layout();
-    const float pulse = reducedMotion ? 1.0f : (0.88f + 0.12f * std::sin(animTime * 4.5f));
-    const Uint8 fillAlpha = Uint8(std::clamp(108.0f * pulse, 0.0f, 255.0f));
-    const Uint8 borderAlpha = Uint8(std::clamp(192.0f * pulse, 0.0f, 255.0f));
+    const float pulse = reducedMotion ? 1.0f : (0.90f + 0.10f * std::sin(animTime * 4.5f));
+    const Uint8 fillAlpha = Uint8(std::clamp(40.0f * pulse, 0.0f, 255.0f));
+    const Uint8 borderAlpha = Uint8(std::clamp(92.0f * pulse, 0.0f, 255.0f));
     const float u = float(L.cell) / 36.0f;
     const float inset = std::max(1.0f, 1.0f * u);
 
@@ -265,13 +265,13 @@ void BoardRenderer::drawMovePath(const Assets& assets, const std::vector<Cell>& 
             SDL_RenderTexture(renderer_, highTex, &high.src, &r);
         }
         SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
-        SDL_SetRenderDrawColor(renderer_, 18, 68, 158, fillAlpha);
+        SDL_SetRenderDrawColor(renderer_, 44, 114, 214, fillAlpha);
         SDL_RenderFillRect(renderer_, &r);
 
         SDL_FRect inner{r.x + inset, r.y + inset,
                         std::max(1.0f, r.w - inset * 2.0f),
                         std::max(1.0f, r.h - inset * 2.0f)};
-        SDL_SetRenderDrawColor(renderer_, 14, 52, 132, borderAlpha);
+        SDL_SetRenderDrawColor(renderer_, 38, 102, 198, borderAlpha);
         SDL_RenderRect(renderer_, &inner);
     }
 }
@@ -401,47 +401,10 @@ void BoardRenderer::drawHud(UiDraw& ui, const Assets& assets, const Game& game,
             SDL_FRect dst{float(x), float(y), spriteW(s), spriteH(s)};
             SDL_RenderTexture(renderer_, assets.sheet(), &s.src, &dst);
         };
-        const bool hdTtf = L.isHdPack() && ui.hasFont();
-        const float u = float(L.cell) / 80.0f;
-        const SDL_Color blueFill{18, 108, 240, 255};
-        const SDL_Color whiteOutline{255, 255, 255, 255};
-        if (hdTtf) {
-            const float capOutline = std::max(1.5f, 2.8f * u);
-            const int scoreCapSize = std::max(12, int(std::lround(33.0f * u)));
-            const Sprite scSpr = assets.sprite("scorecaption0");
-            const float scH = scSpr.valid ? spriteH(scSpr) : (62.0f * u);
-            const float scY = float(L.scoreCaptionY) +
-                              std::max(0.0f, scH - ui.lineHeight(scoreCapSize, true)) * 0.5f;
-            ui.drawTextOutlined("Score:", float(L.scoreX), scY, scoreCapSize,
-                                blueFill, whiteOutline, 1, capOutline, 0.35f, true);
-
-            const int nextCapSize = std::max(11, int(std::lround(27.0f * u)));
-            const Sprite pcSpr = assets.sprite("previewcaption0");
-            const float pcH = pcSpr.valid ? spriteH(pcSpr) : (84.0f * u);
-            const float lineStep = ui.lineHeight(nextCapSize, true) * 0.90f;
-            const float blockH = ui.lineHeight(nextCapSize, true) + lineStep;
-            const float ny = float(L.previewCaptionY) +
-                             std::max(0.0f, pcH - blockH) * 0.5f;
-            ui.drawTextOutlined("Next", float(L.previewX), ny, nextCapSize,
-                                blueFill, whiteOutline, 1, capOutline, 0.35f, true);
-            ui.drawTextOutlined("Balls:", float(L.previewX), ny + lineStep, nextCapSize,
-                                blueFill, whiteOutline, 1, capOutline, 0.35f, true);
-
-            if (game.timeBased()) {
-                const int timeCapSize = std::max(11, int(std::lround(31.0f * u)));
-                const Sprite tcSpr = assets.sprite("timecaption0");
-                const float tcH = tcSpr.valid ? spriteH(tcSpr) : (58.0f * u);
-                const float ty = float(L.timeCaptionY) +
-                                 std::max(0.0f, tcH - ui.lineHeight(timeCapSize, true)) * 0.5f;
-                ui.drawTextOutlined("Time left:", float(L.timeX), ty, timeCapSize,
-                                    blueFill, whiteOutline, 1, capOutline, 0.35f, true);
-            }
-        } else {
-            drawCaption("scorecaption0", L.scoreCaptionX, L.scoreCaptionY);
-            drawCaption("previewcaption0", L.previewCaptionX, L.previewCaptionY);
-            if (game.timeBased()) {
-                drawCaption("timecaption0", L.timeCaptionX, L.timeCaptionY);
-            }
+        drawCaption("scorecaption0", L.scoreCaptionX, L.scoreCaptionY);
+        drawCaption("previewcaption0", L.previewCaptionX, L.previewCaptionY);
+        if (game.timeBased()) {
+            drawCaption("timecaption0", L.timeCaptionX, L.timeCaptionY);
         }
         drawCaption(state.sfxOn ? "soundbutton_enabled" : "soundbutton_disabled",
                     L.soundButtonX, L.soundButtonY);
@@ -449,26 +412,14 @@ void BoardRenderer::drawHud(UiDraw& ui, const Assets& assets, const Game& game,
                     L.musicButtonX, L.musicButtonY);
     }
 
-    const bool hdTtf = L.isHdPack() && ui.hasFont();
-    const float u = float(L.cell) / 80.0f;
-    const float digitOutline = std::max(1.5f, 3.0f * u);
-    const int digitSize = std::max(14, int(std::lround(44.0f * u)));
-
     char scoreBuf[32];
     std::snprintf(scoreBuf, sizeof(scoreBuf), "%d", game.score());
     const float scoreScale = 0.92f;
-    if (hdTtf) {
-        ui.drawTextOutlined(scoreBuf, float(L.scoreX),
-                            float(L.scoreY) - ui.lineHeight(digitSize, true) * 0.5f,
-                            digitSize, SDL_Color{18, 108, 240, 255},
-                            SDL_Color{255, 255, 255, 255}, 1, digitOutline, 0.35f, true);
-    } else {
-        ui.drawBitmapTextOutlined(
-            scoreBuf,
-            float(L.scoreX) - ui.bitmapWidth(scoreBuf, scoreScale) * 0.5f,
-            float(L.scoreY) - ui.bitmapHeight(scoreBuf, scoreScale) * 0.5f,
-            scoreScale, SDL_Color{30, 120, 245, 255}, SDL_Color{255, 255, 255, 255});
-    }
+    ui.drawBitmapTextOutlined(
+        scoreBuf,
+        float(L.scoreX) - ui.bitmapWidth(scoreBuf, scoreScale) * 0.5f,
+        float(L.scoreY) - ui.bitmapHeight(scoreBuf, scoreScale) * 0.5f,
+        scoreScale, SDL_Color{255, 255, 255, 255}, SDL_Color{255, 255, 255, 220});
 
     if (state.comboDisplay > 1) {
         const float t = std::clamp(state.comboIn, 0.0f, 1.0f);
@@ -481,25 +432,17 @@ void BoardRenderer::drawHud(UiDraw& ui, const Assets& assets, const Game& game,
         const float scale = baseScale * (0.55f + 0.45f * ease) * (0.85f + 0.15f * out);
         const float alpha = (state.reducedMotion ? 1.0f : std::min(1.0f, t * 2.5f)) * out;
         const std::string combo = "x" + std::to_string(state.comboDisplay);
+        const float w = ui.bitmapWidth(combo, scale);
+        const float x = float(L.scoreX) - w * 0.5f;
         const float baseY = game.timeBased()
                                 ? (float(L.timeBewellY) + std::round(103.0f * L.timeBewellScale) + 6.0f)
                                 : (float(L.scoreY) + float(L.cell) * 0.45f);
         const float y = baseY + (1.0f - ease) * (float(L.cell) * 0.20f);
         const Uint8 a = Uint8(std::clamp(alpha, 0.0f, 1.0f) * 255.0f);
         if (a > 0) {
-            if (hdTtf) {
-                const int comboSize = std::max(12, int(std::lround(38.0f * u * scale)));
-                ui.drawTextOutlined(combo, float(L.scoreX), y, comboSize,
-                                    SDL_Color{255, 225, 120, a},
-                                    SDL_Color{16, 36, 76, a}, 1,
-                                    std::max(1.2f, 2.2f * u), 0.45f);
-            } else {
-                const float w = ui.bitmapWidth(combo, scale);
-                const float x = float(L.scoreX) - w * 0.5f;
-                ui.drawBitmapText(combo, x + 2.0f, y + 2.0f, scale,
-                                  SDL_Color{0, 0, 0, Uint8(int(a) * 3 / 5)});
-                ui.drawBitmapText(combo, x, y, scale, SDL_Color{255, 225, 120, a});
-            }
+            ui.drawBitmapText(combo, x + 2.0f, y + 2.0f, scale,
+                              SDL_Color{0, 0, 0, Uint8(int(a) * 3 / 5)});
+            ui.drawBitmapText(combo, x, y, scale, SDL_Color{255, 225, 120, a});
         }
     }
 
@@ -533,19 +476,12 @@ void BoardRenderer::drawHud(UiDraw& ui, const Assets& assets, const Game& game,
         const int t = std::max(0, game.timeLeft());
         char buf[32];
         std::snprintf(buf, sizeof(buf), "%d:%02d", t / 60, t % 60);
-        const SDL_Color c = t <= 10 ? SDL_Color{235, 60, 50, 255} : SDL_Color{18, 108, 240, 255};
-        if (hdTtf) {
-            ui.drawTextOutlined(buf, float(L.timeX),
-                                float(L.timeY) - ui.lineHeight(digitSize, true) * 0.5f,
-                                digitSize, c, SDL_Color{255, 255, 255, 255}, 1,
-                                digitOutline, 0.35f, true);
-        } else {
-            ui.drawBitmapTextOutlined(
-                buf,
-                float(L.timeX) - ui.bitmapWidth(buf, scoreScale) * 0.5f,
-                float(L.timeY) - ui.bitmapHeight(buf, scoreScale) * 0.5f,
-                scoreScale, c, SDL_Color{255, 255, 255, 255});
-        }
+        const SDL_Color c = t <= 10 ? SDL_Color{255, 90, 80, 255} : SDL_Color{255, 255, 255, 255};
+        ui.drawBitmapTextOutlined(
+            buf,
+            float(L.timeX) - ui.bitmapWidth(buf, scoreScale) * 0.5f,
+            float(L.timeY) - ui.bitmapHeight(buf, scoreScale) * 0.5f,
+            scoreScale, c, SDL_Color{255, 255, 255, 220});
     }
 
     const auto& preview = game.preview();
@@ -706,32 +642,22 @@ void BoardRenderer::render(UiDraw& ui, const Assets& assets, const Game& game,
     }
 
     // Original: TFivepGame::ResolveDissolveAndScore @ 0x004a2a7c
-    const bool hdTtfPopups = L.isHdPack() && ui.hasFont();
-    const float uCell = float(L.cell) / 80.0f;
     for (const ScorePopup& p : game.scorePopups()) {
         const float u = std::clamp(p.t / 1.10f, 0.0f, 1.0f);
         const float alpha = u < 0.90f ? 1.0f : std::clamp((1.0f - u) / 0.10f, 0.0f, 1.0f);
         const std::string text = (p.combo > 1)
             ? (std::to_string(p.basePoints) + "x" + std::to_string(p.combo))
             : std::to_string(p.basePoints > 0 ? p.basePoints : p.points);
+        const float scale = 0.92f;
+        const float w = ui.bitmapWidth(text, scale);
+        const float h = ui.bitmapHeight(text, scale);
         const float cx = float(L.boardX + p.x * L.cell) + float(L.cell) * 0.5f;
         const float cy = float(L.boardY + p.y * L.cell) + float(L.cell) * 0.5f;
         const Uint8 a = Uint8(std::clamp(alpha, 0.0f, 1.0f) * 255.0f);
         if (a > 0) {
-            if (hdTtfPopups) {
-                const int popSize = std::max(13, int(std::lround(38.0f * uCell)));
-                ui.drawTextOutlined(text, cx, cy - ui.lineHeight(popSize, true) * 0.5f,
-                                    popSize, SDL_Color{18, 108, 240, a},
-                                    SDL_Color{255, 255, 255, a}, 1,
-                                    std::max(1.4f, 2.5f * uCell), 0.35f, true);
-            } else {
-                const float scale = 0.92f;
-                const float w = ui.bitmapWidth(text, scale);
-                const float h = ui.bitmapHeight(text, scale);
-                ui.drawBitmapTextOutlined(text, cx - w * 0.5f, cy - h * 0.5f, scale,
-                                          SDL_Color{30, 120, 245, a},
-                                          SDL_Color{255, 255, 255, a});
-            }
+            ui.drawBitmapTextOutlined(text, cx - w * 0.5f, cy - h * 0.5f, scale,
+                                      SDL_Color{255, 255, 255, a},
+                                      SDL_Color{255, 255, 255, Uint8(int(a) * 220 / 255)});
         }
         drawDissolveSparkle(assets, cx, cy, u);
     }

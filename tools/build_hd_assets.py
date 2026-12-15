@@ -210,7 +210,13 @@ def process_tiled_sheet(
     """Upscale a sprite or alpha atlas while isolating every rect to prevent bleed."""
     src_arr = np.asarray(Image.open(src_path).convert("RGB"))
     h, w, _ = src_arr.shape
-    unsharp = None if is_alpha else ("0x0.70+0.42+0.02" if scale <= 2 else "0x0.85+0.50+0.02")
+    is_font = "fonts" in src_path.name.lower()
+    if is_alpha:
+        unsharp = None
+    elif is_font:
+        unsharp = "0x0.90+0.60+0.02" if scale <= 2 else "0x1.05+0.72+0.02"
+    else:
+        unsharp = "0x0.70+0.42+0.02" if scale <= 2 else "0x0.85+0.50+0.02"
 
     with tempfile.TemporaryDirectory(prefix="al_tiles_") as td:
         workdir = Path(td)
@@ -245,7 +251,8 @@ def process_background_sheet(
     """Deblock and upscale the Set3 background sheet, then re-composite sprite tiles."""
     src_arr = np.asarray(Image.open(src_path).convert("RGB"))
     h, w, _ = src_arr.shape
-    unsharp = "0x0.60+0.35+0.02" if scale <= 2 else "0x0.75+0.45+0.02"
+    bg_unsharp = "0x0.60+0.35+0.02" if scale <= 2 else "0x0.75+0.45+0.02"
+    tile_unsharp = "0x0.92+0.62+0.02" if scale <= 2 else "0x1.10+0.75+0.02"
 
     with tempfile.TemporaryDirectory(prefix="al_bg_") as td:
         workdir = Path(td)
@@ -254,12 +261,12 @@ def process_background_sheet(
         bg_out = workdir / "bg_out.png"
         out_arr = magick_upscale_array(
             clean_bg, w * scale, h * scale, bg_in, bg_out,
-            virtual_pixel="Edge", unsharp=unsharp,
+            virtual_pixel="Edge", unsharp=bg_unsharp,
         )
 
-        # Keep button tiles and time well isolated from neighboring board artwork.
+        # Keep button tiles, captions, and time well isolated and crisp.
         futures = [
-            pool.submit(upscale_tile, clean_bg, rect, scale, workdir, i, False, unsharp)
+            pool.submit(upscale_tile, clean_bg, rect, scale, workdir, i, False, tile_unsharp)
             for i, rect in enumerate(rects)
         ]
         wait(futures)
