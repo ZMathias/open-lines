@@ -30,6 +30,11 @@ git show m2-hud
 | `m8-rng` | Section 4: xoshiro256**/PCG64 RNG, bounded draws, RNG in undo snapshots |
 | `m9-quality` | Section 5: real-time audio callback, cached sprites, fixed timestep, tests |
 | `m10-release` | Section 6: screenshot set, full verification, packaging and release notes |
+| `m11-android-build` | Android Gradle/NDK + vcpkg build, asset extraction, lifecycle and safe-area insets |
+| `m12-responsive-board` | Responsive `GameView` + procedural `Backdrop` for portrait/landscape phones and tablets |
+| `m13-touch-menu` | Touch controls, `TouchMenu` bottom sheet/drawer, hardware Back handling |
+| `m14-touch-dialogs` | Narrow/touch modal dialogs, scrollable forms/rules, soft keyboard `nameEntry` |
+| `m15-android-polish` | Launcher icon, `--layout-test` / `layout_matrix.sh`, Android build docs |
 
 ## What a milestone should contain
 

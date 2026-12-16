@@ -7,12 +7,15 @@
 #include "board_renderer.h"
 #include "dialogs.h"
 #include "game.h"
+#include "game_view.h"
 #include "hints.h"
 #include "level.h"
 #include "menu_ui.h"
 #include "persistence.h"
+#include "touch_menu.h"
 #include "ui_draw.h"
 #include "ui_types.h"
+#include "view_metrics.h"
 
 #include <cstdint>
 #include <string>
@@ -30,6 +33,7 @@ public:
                    const std::string& screen);
     int selfTest();
     int rulesTest();
+    int layoutTest();
 
     void setPathDemo(bool v) { pathDemo_ = v; }
     void setMoveDemo(bool v) { moveDemo_ = v; }
@@ -48,6 +52,9 @@ private:
     void applyAudioSettings();
     void applySettings();
     void saveCurrentSettings();
+    void persistState();
+    void reloadGpuResources();
+    static bool SDLCALL onWatchEvent(void* userdata, SDL_Event* event);
     void updateWindowTitle();
     void refreshDisplayMetrics();
     void applyWindowSize();
@@ -74,6 +81,7 @@ private:
     int frameHeight() const;
     int logicalWidth() const;
     int logicalHeight() const;
+    ViewMetrics currentViewMetrics() const;
     int chooseAutoSet(int availW, int availH, bool useHysteresis) const;
     void syncAutoGraphicsSet(bool useHysteresis);
     void updateFrameMetrics();
@@ -102,11 +110,14 @@ private:
     int gameFrameH_ = 0;
     SDL_FRect gameCanvasRect_{0.0f, 0.0f, 0.0f, 0.0f};
     float gameCanvasScale_ = 1.0f;
+    GameView view_{};
 
     bool sdlInitialized_ = false;
     bool ttfInitialized_ = false;
     bool initialized_ = false;
     bool ephemeral_ = false;
+    bool eventWatchInstalled_ = false;
+    int maxTexSize_ = 0;
 
     Assets assets_;
     Audio audio_;
@@ -114,6 +125,7 @@ private:
     UiDraw boardUi_;
     BoardRenderer boardRenderer_;
     MenuBar menuBar_;
+    TouchMenu touchMenu_;
     Dialogs dialogs_;
     HintManager hints_;
 
@@ -148,6 +160,11 @@ private:
     int dragSourceX_ = -1;
     int dragSourceY_ = -1;
     bool dragCandidate_ = false;
+    bool dragSlopPassed_ = false;
+    float dragStartWinX_ = 0.0f;
+    float dragStartWinY_ = 0.0f;
+    int pressedTouchBtn_ = -1;
+    float backToastTimer_ = 0.0f;
     int boardHoverX_ = -1;
     int boardHoverY_ = -1;
     bool hasBoardHover_ = false;

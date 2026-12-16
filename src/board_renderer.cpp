@@ -1,4 +1,5 @@
 #include "board_renderer.h"
+#include "backdrop.h"
 
 #include <algorithm>
 #include <cmath>
@@ -200,10 +201,9 @@ void BoardRenderer::drawPiece(UiDraw& ui, const Assets& assets, const Piece& p,
 }
 
 void BoardRenderer::drawBoardPiece(UiDraw& ui, const Assets& assets, const Game& game,
-                                   const BoardViewState& state, int x, int y, const Piece& p) const {
-    const AlsLayout& L = assets.layout();
-    const float px = float(L.boardX + x * L.cell);
-    const float py = float(L.boardY + y * L.cell);
+                                   const BoardViewState& state, const GameView& view,
+                                   int x, int y, const Piece& p) const {
+    const SDL_FPoint o = view.cellOrigin(x, y);
     float scale = 1.0f;
     if (!state.reducedMotion) {
         for (const SpawnAnim& s : game.spawnAnims()) {
@@ -214,7 +214,7 @@ void BoardRenderer::drawBoardPiece(UiDraw& ui, const Assets& assets, const Game&
             }
         }
     }
-    drawPiece(ui, assets, p, px, py, scale, state.animTime, state.reducedMotion, state.colorblind);
+    drawPiece(ui, assets, p, o.x, o.y, scale, state.animTime, state.reducedMotion, state.colorblind);
 }
 
 void BoardRenderer::drawDissolveSparkle(const Assets& assets, float cx, float cy, float u) const {
@@ -248,22 +248,21 @@ void BoardRenderer::drawDissolveSparkle(const Assets& assets, float cx, float cy
     SDL_SetTextureAlphaMod(tex, 255);
 }
 
-void BoardRenderer::drawMovePath(const Assets& assets, const std::vector<Cell>& path,
+void BoardRenderer::drawMovePath(const Assets& assets, const GameView& view,
+                                 const std::vector<Cell>& path,
                                  float animTime, bool reducedMotion) const {
     if (path.size() < 2) return;
-    const AlsLayout& L = assets.layout();
     const float pulse = reducedMotion ? 1.0f : (0.90f + 0.10f * std::sin(animTime * 4.5f));
     const Uint8 fillAlpha = Uint8(std::clamp(40.0f * pulse, 0.0f, 255.0f));
     const Uint8 borderAlpha = Uint8(std::clamp(92.0f * pulse, 0.0f, 255.0f));
-    const float u = float(L.cell) / 36.0f;
+    const float u = view.cell / 36.0f;
     const float inset = std::max(1.0f, 1.0f * u);
 
     const Sprite high = assets.sprite("emptyhigh");
     SDL_Texture* highTex = (high.valid) ? assets.textureFor(high) : nullptr;
     for (size_t i = 1; i < path.size(); ++i) {
-        SDL_FRect r{float(L.boardX + path[i].x * L.cell),
-                    float(L.boardY + path[i].y * L.cell),
-                    float(L.cell), float(L.cell)};
+        const SDL_FPoint o = view.cellOrigin(path[i].x, path[i].y);
+        SDL_FRect r{o.x, o.y, view.cell, view.cell};
         if (highTex) {
             SDL_RenderTexture(renderer_, highTex, &high.src, &r);
         }
@@ -279,13 +278,13 @@ void BoardRenderer::drawMovePath(const Assets& assets, const std::vector<Cell>& 
     }
 }
 
-void BoardRenderer::drawCellHighlight(const Assets& assets, int x, int y,
+void BoardRenderer::drawCellHighlight(const Assets& /*assets*/, const GameView& view, int x, int y,
                                       SDL_Color color, bool fill) const {
-    const AlsLayout& L = assets.layout();
-    const float u = float(L.cell) / 36.0f;
+    const float u = view.cell / 36.0f;
     const float inset = std::max(1.0f, 1.0f * u);
-    SDL_FRect r{float(L.boardX + x * L.cell) + inset, float(L.boardY + y * L.cell) + inset,
-                float(L.cell) - inset * 2.0f, float(L.cell) - inset * 2.0f};
+    const SDL_FPoint o = view.cellOrigin(x, y);
+    SDL_FRect r{o.x + inset, o.y + inset,
+                view.cell - inset * 2.0f, view.cell - inset * 2.0f};
     SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
     if (fill) {
         SDL_SetRenderDrawColor(renderer_, color.r, color.g, color.b, color.a);
@@ -300,7 +299,8 @@ void BoardRenderer::drawCellHighlight(const Assets& assets, int x, int y,
     SDL_RenderRect(renderer_, &r2);
 }
 
-void BoardRenderer::drawSelectionGlow(const Assets& assets, const BoardViewState& state) const {
+void BoardRenderer::drawSelectionGlow(const Assets& assets, const GameView& view,
+                                      const BoardViewState& state) const {
     const Texture& glow = assets.glowTexture();
     if (!glow.tex || glow.w <= 0 || glow.h <= 0) return;
 
@@ -323,20 +323,19 @@ void BoardRenderer::drawSelectionGlow(const Assets& assets, const BoardViewState
 
     const float scale = L.glowStartScale + (L.glowEndScale - L.glowStartScale) * u;
     const float setCell = setNativeCellSize(L);
-    const float cellRatio = setCell > 0.0f ? (float(L.cell) / setCell) : 1.0f;
+    const float cellRatio = setCell > 0.0f ? (view.cell / setCell) : 1.0f;
     const float invPackX = L.sheetScaleX > 0.0f ? (1.0f / L.sheetScaleX) : 1.0f;
     const float invPackY = L.sheetScaleY > 0.0f ? (1.0f / L.sheetScaleY) : 1.0f;
     const float w = float(glow.w) * invPackX * cellRatio * scale;
     const float h = float(glow.h) * invPackY * cellRatio * scale;
-    const float cx = float(L.boardX + state.selectedX * L.cell) + float(L.cell) * 0.5f;
-    const float cy = float(L.boardY + state.selectedY * L.cell) + float(L.cell) * 0.5f;
-    SDL_FRect dst{cx - w * 0.5f, cy - h * 0.5f, w, h};
+    const SDL_FPoint c = view.cellCenter(state.selectedX, state.selectedY);
+    SDL_FRect dst{c.x - w * 0.5f, c.y - h * 0.5f, w, h};
     SDL_SetTextureBlendMode(glow.tex, SDL_BLENDMODE_ADD);
     SDL_SetTextureAlphaMod(glow.tex, 255);
     SDL_RenderTexture(renderer_, glow.tex, nullptr, &dst);
 }
 
-void BoardRenderer::drawIdleGlint(const Assets& assets, const Game& game) const {
+void BoardRenderer::drawIdleGlint(const Assets& assets, const GameView& view, const Game& game) const {
     if (!glintActive_) return;
     if (glintX_ < 0 || glintX_ >= Game::N || glintY_ < 0 || glintY_ >= Game::N ||
         game.at(glintX_, glintY_).kind != PieceKind::Regular) {
@@ -353,15 +352,14 @@ void BoardRenderer::drawIdleGlint(const Assets& assets, const Game& game) const 
     if (alpha <= 0.004f) return;
 
     const float setCell = setNativeCellSize(L);
-    const float cellRatio = setCell > 0.0f ? (float(L.cell) / setCell) : 1.0f;
+    const float cellRatio = setCell > 0.0f ? (view.cell / setCell) : 1.0f;
     const float invPackX = L.sheetScaleX > 0.0f ? (1.0f / L.sheetScaleX) : 1.0f;
     const float invPackY = L.sheetScaleY > 0.0f ? (1.0f / L.sheetScaleY) : 1.0f;
     const float w = float(pt.w) * invPackX * cellRatio;
     const float h = float(pt.h) * invPackY * cellRatio;
-    const float cx = float(L.boardX + glintX_ * L.cell) + float(L.cell) * 0.5f +
-                     float(L.ballSfx1OffsetX) * cellRatio;
-    const float cy = float(L.boardY + glintY_ * L.cell) + float(L.cell) * 0.5f +
-                     float(L.ballSfx1OffsetY) * cellRatio;
+    const SDL_FPoint c = view.cellCenter(glintX_, glintY_);
+    const float cx = c.x + float(L.ballSfx1OffsetX) * cellRatio;
+    const float cy = c.y + float(L.ballSfx1OffsetY) * cellRatio;
     SDL_FRect dst{cx - w * 0.5f, cy - h * 0.5f, w, h};
 
     SDL_SetTextureBlendMode(pt.tex, SDL_BLENDMODE_ADD);
@@ -371,23 +369,31 @@ void BoardRenderer::drawIdleGlint(const Assets& assets, const Game& game) const 
 }
 
 void BoardRenderer::drawHud(UiDraw& ui, const Assets& assets, const Game& game,
-                            const BoardViewState& state) const {
+                            const BoardViewState& state, const GameView& view) const {
     const AlsLayout& L = assets.layout();
+    const bool baked = (view.kind == ViewKind::Baked);
 
     if (!assets.hasOriginalArt()) {
-        ui.drawText("SCORE", 10.0f, 120.0f, 10, SDL_Color{220, 230, 245, 200});
-        ui.drawText("NEXT", float(L.previewX), float(L.previewY - L.cell / 2) - 18.0f, 10,
-                    SDL_Color{220, 230, 245, 200}, 1);
-        if (game.timeBased()) {
-            ui.drawText("TIME", 10.0f, 205.0f, 10, SDL_Color{220, 230, 245, 200});
+        const int lblSz = baked ? 10 : std::clamp(int(std::lround(view.cell * 0.24f)), 11, 22);
+        if (baked) {
+            ui.drawText("SCORE", 10.0f, 120.0f, 10, SDL_Color{220, 230, 245, 200});
+            ui.drawText("NEXT", float(L.previewX), float(L.previewY - L.cell / 2) - 18.0f, 10,
+                        SDL_Color{220, 230, 245, 200}, 1);
+            if (game.timeBased()) {
+                ui.drawText("TIME", 10.0f, 205.0f, 10, SDL_Color{220, 230, 245, 200});
+            }
+        } else {
+            ui.drawText("SCORE", view.scoreCap.x, view.scoreCap.y, lblSz, SDL_Color{220, 230, 245, 215});
+            ui.drawText("NEXT", view.previewCap.x, view.previewCap.y, lblSz, SDL_Color{220, 230, 245, 215});
+            if (game.timeBased()) {
+                ui.drawText("TIME", view.timeCap.x, view.timeCap.y, lblSz, SDL_Color{220, 230, 245, 215});
+            }
         }
-        const SDL_FRect sfxRect = soundButtonRect(assets);
-        ui.drawModernBadge(sfxRect, "SFX", 10,
+        ui.drawModernBadge(view.soundBtn, "SFX", baked ? 10 : lblSz,
                            state.sfxOn ? SDL_Color{28, 68, 118, 220} : SDL_Color{34, 40, 52, 190},
                            SDL_Color{88, 140, 200, 220},
                            state.sfxOn ? SDL_Color{235, 244, 255, 255} : SDL_Color{130, 142, 160, 220});
-        const SDL_FRect musRect = musicButtonRect(assets);
-        ui.drawModernBadge(musRect, "MUS", 10,
+        ui.drawModernBadge(view.musicBtn, "MUS", baked ? 10 : lblSz,
                            state.musicOn ? SDL_Color{28, 68, 118, 220} : SDL_Color{34, 40, 52, 190},
                            SDL_Color{88, 140, 200, 220},
                            state.musicOn ? SDL_Color{235, 244, 255, 255} : SDL_Color{130, 142, 160, 220});
@@ -398,30 +404,60 @@ void BoardRenderer::drawHud(UiDraw& ui, const Assets& assets, const Game& game,
         auto spriteH = [](const Sprite& s) {
             return s.logicalH > 0.0f ? s.logicalH : s.src.h;
         };
-        auto drawCaption = [&](const char* name, int x, int y) {
+        auto drawCaption = [&](const char* name, float x, float y, float scale) {
             Sprite s = assets.sprite(name);
             if (!s.valid || !assets.sheet()) return;
-            SDL_FRect dst{float(x), float(y), spriteW(s), spriteH(s)};
+            SDL_FRect dst{x, y, spriteW(s) * scale, spriteH(s) * scale};
+            SDL_ScaleMode prevMode = SDL_SCALEMODE_NEAREST;
+            const bool needLinear = !baked && (std::abs(scale - 1.0f) > 0.001f || L.isHdPack());
+            if (needLinear) {
+                SDL_GetTextureScaleMode(assets.sheet(), &prevMode);
+                SDL_SetTextureScaleMode(assets.sheet(), SDL_SCALEMODE_LINEAR);
+            }
             SDL_RenderTexture(renderer_, assets.sheet(), &s.src, &dst);
+            if (needLinear) {
+                SDL_SetTextureScaleMode(assets.sheet(), prevMode);
+            }
         };
-        drawCaption("scorecaption0", L.scoreCaptionX, L.scoreCaptionY);
-        drawCaption("previewcaption0", L.previewCaptionX, L.previewCaptionY);
+        auto drawButtonSprite = [&](const char* name, const SDL_FRect& dst) {
+            Sprite s = assets.sprite(name);
+            if (!s.valid || !assets.sheet()) return;
+            SDL_ScaleMode prevMode = SDL_SCALEMODE_NEAREST;
+            const bool needLinear = !baked && (std::abs(dst.w - spriteW(s)) > 0.5f ||
+                                               std::abs(dst.h - spriteH(s)) > 0.5f || L.isHdPack());
+            if (needLinear) {
+                SDL_GetTextureScaleMode(assets.sheet(), &prevMode);
+                SDL_SetTextureScaleMode(assets.sheet(), SDL_SCALEMODE_LINEAR);
+            }
+            SDL_RenderTexture(renderer_, assets.sheet(), &s.src, &dst);
+            if (needLinear) {
+                SDL_SetTextureScaleMode(assets.sheet(), prevMode);
+            }
+        };
+
+        drawCaption("scorecaption0", view.scoreCap.x, view.scoreCap.y, view.captionScale);
+        drawCaption("previewcaption0", view.previewCap.x, view.previewCap.y, view.captionScale);
         if (game.timeBased()) {
-            drawCaption("timecaption0", L.timeCaptionX, L.timeCaptionY);
+            drawCaption("timecaption0", view.timeCap.x, view.timeCap.y, view.captionScale);
         }
-        drawCaption(state.sfxOn ? "soundbutton_enabled" : "soundbutton_disabled",
-                    L.soundButtonX, L.soundButtonY);
-        drawCaption(state.musicOn ? "musicbutton_enabled" : "musicbutton_disabled",
-                    L.musicButtonX, L.musicButtonY);
+        if (baked) {
+            drawCaption(state.sfxOn ? "soundbutton_enabled" : "soundbutton_disabled",
+                        view.soundBtn.x, view.soundBtn.y, 1.0f);
+            drawCaption(state.musicOn ? "musicbutton_enabled" : "musicbutton_disabled",
+                        view.musicBtn.x, view.musicBtn.y, 1.0f);
+        } else {
+            drawButtonSprite(state.sfxOn ? "soundbutton_enabled" : "soundbutton_disabled", view.soundBtn);
+            drawButtonSprite(state.musicOn ? "musicbutton_enabled" : "musicbutton_disabled", view.musicBtn);
+        }
     }
 
     char scoreBuf[32];
     std::snprintf(scoreBuf, sizeof(scoreBuf), "%d", game.score());
-    const float scoreScale = 0.92f;
+    const float scoreScale = view.scoreTextScale;
     ui.drawBitmapTextOutlined(
         scoreBuf,
-        float(L.scoreX) - ui.bitmapWidth(scoreBuf, scoreScale) * 0.5f,
-        float(L.scoreY) - ui.bitmapHeight(scoreBuf, scoreScale) * 0.5f,
+        view.scoreNum.x - ui.bitmapWidth(scoreBuf, scoreScale) * 0.5f,
+        view.scoreNum.y - ui.bitmapHeight(scoreBuf, scoreScale) * 0.5f,
         scoreScale, SDL_Color{255, 255, 255, 255}, SDL_Color{255, 255, 255, 220});
 
     if (state.comboDisplay > 1) {
@@ -431,16 +467,13 @@ void BoardRenderer::drawHud(UiDraw& ui, const Assets& assets, const Game& game,
         const float uEase = t - 1.0f;
         const float ease = state.reducedMotion ? 1.0f : (1.0f + c3 * uEase * uEase * uEase + c1 * uEase * uEase);
         const float out = 1.0f - std::clamp(state.comboOut, 0.0f, 1.0f);
-        const float baseScale = game.timeBased() ? 0.84f : 1.0f;
+        const float baseScale = view.comboBaseScale;
         const float scale = baseScale * (0.55f + 0.45f * ease) * (0.85f + 0.15f * out);
         const float alpha = (state.reducedMotion ? 1.0f : std::min(1.0f, t * 2.5f)) * out;
         const std::string combo = "x" + std::to_string(state.comboDisplay);
         const float w = ui.bitmapWidth(combo, scale);
-        const float x = float(L.scoreX) - w * 0.5f;
-        const float baseY = game.timeBased()
-                                ? (float(L.timeBewellY) + std::round(103.0f * L.timeBewellScale) + 6.0f)
-                                : (float(L.scoreY) + float(L.cell) * 0.45f);
-        const float y = baseY + (1.0f - ease) * (float(L.cell) * 0.20f);
+        const float x = view.comboPos.x - w * 0.5f;
+        const float y = view.comboPos.y + (1.0f - ease) * (view.cell * 0.20f);
         const Uint8 a = Uint8(std::clamp(alpha, 0.0f, 1.0f) * 255.0f);
         if (a > 0) {
             ui.drawBitmapText(combo, x + 2.0f, y + 2.0f, scale,
@@ -450,7 +483,7 @@ void BoardRenderer::drawHud(UiDraw& ui, const Assets& assets, const Game& game,
     }
 
     if (game.timeBased()) {
-        if (assets.hasOriginalArt() && assets.sheet()) {
+        if (baked && assets.hasOriginalArt() && assets.sheet()) {
             Sprite bw = assets.sprite("timebewell");
             if (!bw.valid) {
                 bw.logicalW = 281.0f;
@@ -460,18 +493,14 @@ void BoardRenderer::drawHud(UiDraw& ui, const Assets& assets, const Game& game,
                 bw.valid = true;
                 bw.sheet = SpriteSheet::Background;
             }
-            const float bwW = bw.logicalW > 0.0f ? bw.logicalW : bw.src.w;
-            const float bwH = bw.logicalH > 0.0f ? bw.logicalH : bw.src.h;
             const float bwScale = (L.timeBewellScale > 0.0f) ? L.timeBewellScale : 1.0f;
-            SDL_FRect dst{float(L.timeBewellX), float(L.timeBewellY),
-                          std::round(bwW * bwScale), std::round(bwH * bwScale)};
             SDL_ScaleMode prevMode = SDL_SCALEMODE_NEAREST;
             const bool scaled = std::abs(bwScale - 1.0f) > 0.001f || L.isHdPack();
             if (scaled) {
                 SDL_GetTextureScaleMode(assets.sheet(), &prevMode);
                 SDL_SetTextureScaleMode(assets.sheet(), SDL_SCALEMODE_LINEAR);
             }
-            SDL_RenderTexture(renderer_, assets.sheet(), &bw.src, &dst);
+            SDL_RenderTexture(renderer_, assets.sheet(), &bw.src, &view.timePlate);
             if (scaled) {
                 SDL_SetTextureScaleMode(assets.sheet(), prevMode);
             }
@@ -482,41 +511,75 @@ void BoardRenderer::drawHud(UiDraw& ui, const Assets& assets, const Game& game,
         const SDL_Color c = t <= 10 ? SDL_Color{255, 90, 80, 255} : SDL_Color{255, 255, 255, 255};
         ui.drawBitmapTextOutlined(
             buf,
-            float(L.timeX) - ui.bitmapWidth(buf, scoreScale) * 0.5f,
-            float(L.timeY) - ui.bitmapHeight(buf, scoreScale) * 0.5f,
+            view.timeNum.x - ui.bitmapWidth(buf, scoreScale) * 0.5f,
+            view.timeNum.y - ui.bitmapHeight(buf, scoreScale) * 0.5f,
             scoreScale, c, SDL_Color{255, 255, 255, 220});
     }
 
     const auto& preview = game.preview();
     const int shownPreview = std::min(int(preview.size()), L.maxPreview);
     for (int i = 0; i < shownPreview; ++i) {
-        const float px = float(L.previewX - L.cell / 2);
-        const float py = float(L.previewY - L.cell / 2 + i * (L.cell + L.previewGap));
-        drawPiece(ui, assets, preview[i], px, py, 1.0f, state.animTime,
+        float px = 0.0f;
+        float py = 0.0f;
+        if (baked) {
+            px = float(L.previewX - L.cell / 2);
+            py = float(L.previewY - L.cell / 2 + i * (L.cell + L.previewGap));
+        } else {
+            const float cx = view.previewVertical
+                                 ? view.previewOrigin.x
+                                 : (view.previewOrigin.x + float(i) * view.previewStep);
+            const float cy = view.previewVertical
+                                 ? (view.previewOrigin.y + float(i) * view.previewStep)
+                                 : view.previewOrigin.y;
+            px = cx - view.cell * 0.5f;
+            py = cy - view.cell * 0.5f;
+        }
+        drawPiece(ui, assets, preview[i], px, py, view.previewBallScale, state.animTime,
                   state.reducedMotion, state.colorblind);
+    }
+
+    if (state.showTouchControls) {
+        const int btnFont = std::clamp(int(std::lround(view.cell * 0.28f)), 11, 26);
+        if (view.undoBtn.w > 0.0f && view.undoBtn.h > 0.0f) {
+            const std::string undoLabel = "Undo (" + std::to_string(game.undoLeft()) + ")";
+            ui.drawModernButton(view.undoBtn, undoLabel, btnFont,
+                                state.pressedTouchBtn == 0, false, false, !game.canUndo());
+        }
+        if (view.newBtn.w > 0.0f && view.newBtn.h > 0.0f) {
+            ui.drawModernButton(view.newBtn, "New", btnFont,
+                                state.pressedTouchBtn == 1, false, false, false);
+        }
+        if (view.menuBtn.w > 0.0f && view.menuBtn.h > 0.0f) {
+            ui.drawModernButton(view.menuBtn, "Menu", btnFont,
+                                state.pressedTouchBtn == 2, true, false, false);
+        }
     }
 }
 
 void BoardRenderer::render(UiDraw& ui, const Assets& assets, const Game& game,
-                           const BoardViewState& state, int canvasW, int canvasH) {
+                           const BoardViewState& state, const GameView& view) {
     if (!renderer_) return;
     const AlsLayout& L = assets.layout();
     particleSteps_ = std::max(1, L.particleSteps);
 
-    if (assets.background()) {
-        SDL_FRect dst{0.0f, 0.0f, float(canvasW), float(canvasH)};
-        SDL_RenderTexture(renderer_, assets.background(), nullptr, &dst);
+    if (view.kind == ViewKind::Baked) {
+        if (assets.background()) {
+            SDL_FRect dst{0.0f, 0.0f, float(view.canvasW), float(view.canvasH)};
+            SDL_RenderTexture(renderer_, assets.background(), nullptr, &dst);
+        } else {
+            ui.drawGradientRect(0.0f, 0.0f, float(view.canvasW), float(view.canvasH),
+                                SDL_Color{20, 28, 44, 255}, SDL_Color{10, 14, 24, 255});
+        }
     } else {
-        ui.drawGradientRect(0.0f, 0.0f, float(canvasW), float(canvasH),
-                            SDL_Color{20, 28, 44, 255}, SDL_Color{10, 14, 24, 255});
+        Backdrop::draw(renderer_, assets, view, game.timeBased());
     }
 
     const Sprite& empty = sprites_.empty;
     SDL_Texture* emptyTex = (empty.valid) ? assets.textureFor(empty) : nullptr;
     for (int y = 0; y < Game::N; ++y) {
         for (int x = 0; x < Game::N; ++x) {
-            SDL_FRect r{float(L.boardX + x * L.cell), float(L.boardY + y * L.cell),
-                        float(L.cell), float(L.cell)};
+            const SDL_FPoint o = view.cellOrigin(x, y);
+            SDL_FRect r{o.x, o.y, view.cell, view.cell};
             if (emptyTex) {
                 SDL_RenderTexture(renderer_, emptyTex, &empty.src, &r);
             } else {
@@ -547,10 +610,10 @@ void BoardRenderer::render(UiDraw& ui, const Assets& assets, const Game& game,
         const std::vector<Cell> path =
             game.findPath(state.selectedX, state.selectedY, state.hoverX, state.hoverY);
         if (path.size() >= 2) {
-            drawMovePath(assets, path, state.animTime, state.reducedMotion);
+            drawMovePath(assets, view, path, state.animTime, state.reducedMotion);
             pathDrawn = true;
         } else {
-            drawCellHighlight(assets, state.hoverX, state.hoverY,
+            drawCellHighlight(assets, view, state.hoverX, state.hoverY,
                               SDL_Color{255, 90, 90, 180}, false);
             hoveredUnreachable = true;
         }
@@ -558,7 +621,7 @@ void BoardRenderer::render(UiDraw& ui, const Assets& assets, const Game& game,
 
     const bool haveGlowTex = assets.glowTexture().tex != nullptr;
     if (hasSelection && haveGlowTex && L.selectionGlowBelow) {
-        drawSelectionGlow(assets, state);
+        drawSelectionGlow(assets, view, state);
     }
 
     for (int y = 0; y < Game::N; ++y) {
@@ -574,7 +637,7 @@ void BoardRenderer::render(UiDraw& ui, const Assets& assets, const Game& game,
                 }
             }
             if (blown) continue;
-            drawBoardPiece(ui, assets, game, state, x, y, p);
+            drawBoardPiece(ui, assets, game, state, view, x, y, p);
         }
     }
 
@@ -589,16 +652,16 @@ void BoardRenderer::render(UiDraw& ui, const Assets& assets, const Game& game,
             const Cell& b = m.path[size_t(seg + 1)];
             const float cx = float(a.x) + float(b.x - a.x) * f;
             const float cy = float(a.y) + float(b.y - a.y) * f;
-            const float px = float(L.boardX) + cx * float(L.cell);
-            const float py = float(L.boardY) + cy * float(L.cell) -
-                             std::sin(f * kPi) * (float(L.cell) / 36.0f * 1.2f);
+            const float px = view.boardRect.x + cx * view.cell;
+            const float py = view.boardRect.y + cy * view.cell -
+                             std::sin(f * kPi) * (view.cell / 36.0f * 1.2f);
             drawPiece(ui, assets, m.piece, px, py, 1.0f, state.animTime,
                       state.reducedMotion, state.colorblind);
         } else {
             float t = std::min(1.0f, m.t / std::max(0.001f, m.duration));
             t = 1.0f - (1.0f - t) * (1.0f - t);
-            const float px = float(L.boardX) + (float(m.fx) + float(m.tx - m.fx) * t) * float(L.cell);
-            const float py = float(L.boardY) + (float(m.fy) + float(m.ty - m.fy) * t) * float(L.cell);
+            const float px = view.boardRect.x + (float(m.fx) + float(m.tx - m.fx) * t) * view.cell;
+            const float py = view.boardRect.y + (float(m.fy) + float(m.ty - m.fy) * t) * view.cell;
             drawPiece(ui, assets, m.piece, px, py, 1.0f, state.animTime,
                       state.reducedMotion, state.colorblind);
         }
@@ -608,29 +671,28 @@ void BoardRenderer::render(UiDraw& ui, const Assets& assets, const Game& game,
         const float u = std::clamp(b.t / std::max(0.001f, b.duration), 0.0f, 1.0f);
         const float cx = float(b.fromX) + float(b.toX - b.fromX) * u;
         const float cy = float(b.fromY) + float(b.toY - b.fromY) * u;
-        drawPiece(ui, assets, b.piece, float(L.boardX) + cx * float(L.cell),
-                  float(L.boardY) + cy * float(L.cell), 1.0f, state.animTime,
+        drawPiece(ui, assets, b.piece, view.boardRect.x + cx * view.cell,
+                  view.boardRect.y + cy * view.cell, 1.0f, state.animTime,
                   state.reducedMotion, state.colorblind);
     }
 
     for (const Dissolve& d : game.dissolves()) {
         const float u = std::clamp(d.t / 0.73f, 0.0f, 1.0f);
-        const float px = float(L.boardX + d.x * L.cell);
-        const float py = float(L.boardY + d.y * L.cell);
-        drawPiece(ui, assets, d.piece, px, py, 1.0f - u, state.animTime,
+        const SDL_FPoint o = view.cellOrigin(d.x, d.y);
+        drawPiece(ui, assets, d.piece, o.x, o.y, 1.0f - u, state.animTime,
                   state.reducedMotion, state.colorblind);
     }
 
     if (hasSelection) {
         if (haveGlowTex && !L.selectionGlowBelow) {
-            drawSelectionGlow(assets, state);
+            drawSelectionGlow(assets, view, state);
         } else if (!haveGlowTex) {
-            drawCellHighlight(assets, state.selectedX, state.selectedY,
+            drawCellHighlight(assets, view, state.selectedX, state.selectedY,
                               SDL_Color{255, 230, 120, 45}, true);
         }
     }
 
-    drawIdleGlint(assets, game);
+    drawIdleGlint(assets, view, game);
 
     if (!game.explosions().empty() && assets.ballAtlas()) {
         for (const Explosion& e : game.explosions()) {
@@ -638,8 +700,8 @@ void BoardRenderer::render(UiDraw& ui, const Assets& assets, const Game& game,
             const Sprite& s = sprites_.explosion[frame];
             SDL_Texture* tex = (s.valid) ? assets.textureFor(s) : nullptr;
             if (!tex) continue;
-            SDL_FRect dst{float(L.boardX + e.x * L.cell), float(L.boardY + e.y * L.cell),
-                          float(L.cell), float(L.cell)};
+            const SDL_FPoint o = view.cellOrigin(e.x, e.y);
+            SDL_FRect dst{o.x, o.y, view.cell, view.cell};
             SDL_RenderTexture(renderer_, tex, &s.src, &dst);
         }
     }
@@ -648,15 +710,14 @@ void BoardRenderer::render(UiDraw& ui, const Assets& assets, const Game& game,
     // Floating combofont text rises by 0.5 * cellH over 2.005s via 0.5*(1 - cos(pi*u))
     // while glitzern2 sparkles over the destination cell for the first ~1.10s.
     for (const ScorePopup& p : game.scorePopups()) {
-        const float cx = float(L.boardX + p.x * L.cell) + float(L.cell) * 0.5f;
-        const float cy = float(L.boardY + p.y * L.cell) + float(L.cell) * 0.5f;
+        const SDL_FPoint c = view.cellCenter(p.x, p.y);
         if (p.t < 1.10f) {
-            drawDissolveSparkle(assets, cx, cy, std::clamp(p.t / 1.10f, 0.0f, 1.0f));
+            drawDissolveSparkle(assets, c.x, c.y, std::clamp(p.t / 1.10f, 0.0f, 1.0f));
         }
         const float u = std::clamp(p.t / 2.005f, 0.0f, 1.0f);
         const float alpha = u < 0.80f ? 1.0f : std::clamp((1.0f - u) / 0.20f, 0.0f, 1.0f);
         const float ease = state.reducedMotion ? 0.0f : 0.5f * (1.0f - std::cos(u * 3.14159265f));
-        const float floatY = -0.5f * float(L.cell) * ease;
+        const float floatY = -0.5f * view.cell * ease;
         const std::string text = (p.combo > 1)
             ? (std::to_string(p.basePoints) + "x" + std::to_string(p.combo))
             : std::to_string(p.basePoints > 0 ? p.basePoints : p.points);
@@ -665,7 +726,7 @@ void BoardRenderer::render(UiDraw& ui, const Assets& assets, const Game& game,
         const float h = ui.bitmapHeight(text, scale);
         const Uint8 a = Uint8(std::clamp(alpha, 0.0f, 1.0f) * 255.0f);
         if (a > 0) {
-            ui.drawBitmapTextOutlined(text, cx - w * 0.5f, cy - h * 0.5f + floatY, scale,
+            ui.drawBitmapTextOutlined(text, c.x - w * 0.5f, c.y - h * 0.5f + floatY, scale,
                                       SDL_Color{255, 255, 255, a},
                                       SDL_Color{255, 255, 255, Uint8(int(a) * 220 / 255)});
         }
@@ -673,27 +734,40 @@ void BoardRenderer::render(UiDraw& ui, const Assets& assets, const Game& game,
 
     if (hoverValid && !(state.hoverX == state.selectedX && state.hoverY == state.selectedY) &&
         !hoveredUnreachable && !pathDrawn) {
-        drawCellHighlight(assets, state.hoverX, state.hoverY,
+        drawCellHighlight(assets, view, state.hoverX, state.hoverY,
                           SDL_Color{150, 200, 255, 35}, true);
     }
 
-    drawHud(ui, assets, game, state);
+    drawHud(ui, assets, game, state, view);
 
     const Sprite& title = sprites_.title;
     if (title.valid && assets.titleTexture()) {
-        const float tw = title.logicalW > 0.0f ? title.logicalW : title.src.w;
-        const float th = title.logicalH > 0.0f ? title.logicalH : title.src.h;
-        SDL_FRect dst{float(L.titleX), float(L.titleY), tw, th};
+        const float tw = (title.logicalW > 0.0f ? title.logicalW : title.src.w) * view.titleScale;
+        const float th = (title.logicalH > 0.0f ? title.logicalH : title.src.h) * view.titleScale;
+        SDL_FRect dst{view.titlePos.x, view.titlePos.y, tw, th};
+        SDL_ScaleMode prevMode = SDL_SCALEMODE_NEAREST;
+        const bool needLinear = (view.kind != ViewKind::Baked) &&
+                                (std::abs(view.titleScale - 1.0f) > 0.001f || L.isHdPack());
+        if (needLinear) {
+            SDL_GetTextureScaleMode(assets.titleTexture(), &prevMode);
+            SDL_SetTextureScaleMode(assets.titleTexture(), SDL_SCALEMODE_LINEAR);
+        }
         SDL_RenderTexture(renderer_, assets.titleTexture(), &title.src, &dst);
+        if (needLinear) {
+            SDL_SetTextureScaleMode(assets.titleTexture(), prevMode);
+        }
     } else if (!assets.hasOriginalArt()) {
-        ui.drawTextShadow("ARCADE LINES", 10.0f, 10.0f, 24, SDL_Color{235, 245, 255, 255});
+        const int tSz = (view.kind == ViewKind::Baked)
+                            ? 24
+                            : std::clamp(int(std::lround(view.cell * 0.42f * view.titleScale)), 14, 34);
+        ui.drawTextShadow("ARCADE LINES", view.titlePos.x + 6.0f, view.titlePos.y + 6.0f,
+                          tSz, SDL_Color{235, 245, 255, 255});
     }
 
     // Hint Cloud (bluestar_cloud.tga, 0x004a3d44).
     if (state.hasHintOffer && assets.cloudTexture().tex) {
-        const SDL_FRect dst = hintCloudRect(assets, state.hintCloudProgress,
-                                            state.hintCloudIdleTime, canvasW, canvasH,
-                                            state.reducedMotion);
+        const SDL_FRect dst = hintCloudRect(assets, view, state.hintCloudProgress,
+                                            state.hintCloudIdleTime, state.reducedMotion);
         if (dst.w > 0.0f && dst.h > 0.0f) {
             SDL_Texture* tex = assets.cloudTexture().tex;
             const float alpha = std::clamp(state.hintCloudProgress * 2.5f, 0.25f, 1.0f);
@@ -705,20 +779,12 @@ void BoardRenderer::render(UiDraw& ui, const Assets& assets, const Game& game,
     }
 }
 
-bool BoardRenderer::cellAt(const Assets& assets, float canvasX, float canvasY, int& cx, int& cy) const {
-    const AlsLayout& L = assets.layout();
-    if (L.cell <= 0) return false;
-    if (canvasX < float(L.boardX) || canvasY < float(L.boardY)) return false;
-    const int x = int((canvasX - float(L.boardX)) / float(L.cell));
-    const int y = int((canvasY - float(L.boardY)) / float(L.cell));
-    if (x < 0 || y < 0 || x >= Game::N || y >= Game::N) return false;
-    cx = x;
-    cy = y;
-    return true;
+bool BoardRenderer::cellAt(const GameView& view, float canvasX, float canvasY, int& cx, int& cy) const {
+    return view.cellAt(canvasX, canvasY, cx, cy);
 }
 
-SDL_FRect BoardRenderer::hintCloudRect(const Assets& assets, float hintCloudProgress,
-                                       float hintCloudIdleTime, int canvasW, int canvasH,
+SDL_FRect BoardRenderer::hintCloudRect(const Assets& assets, const GameView& view,
+                                       float hintCloudProgress, float hintCloudIdleTime,
                                        bool reducedMotion) const {
     const Texture& cloud = assets.cloudTexture();
     if (!cloud.tex || cloud.w <= 0 || cloud.h <= 0) {
@@ -733,39 +799,19 @@ SDL_FRect BoardRenderer::hintCloudRect(const Assets& assets, float hintCloudProg
     const float invPackY = L.sheetScaleY > 0.0f ? (1.0f / L.sheetScaleY) : 1.0f;
     const float w = float(cloud.w) * invPackX * scale;
     const float h = float(cloud.h) * invPackY * scale;
-    float x = float(L.hintOfferX) - w * 0.5f;
-    float y = float(L.hintOfferY) - h * 0.5f;
-    const float maxX = std::max(4.0f, float(canvasW) - w - 4.0f);
-    const float maxY = std::max(4.0f, float(canvasH) - h - 4.0f);
+    float x = view.hintCloud.x - w * 0.5f;
+    float y = view.hintCloud.y - h * 0.5f;
+    const float maxX = std::max(4.0f, float(view.canvasW) - w - 4.0f);
+    const float maxY = std::max(4.0f, float(view.canvasH) - h - 4.0f);
     x = std::clamp(x, 4.0f, maxX);
     y = std::clamp(y, 4.0f, maxY);
     return SDL_FRect{x, y, w, h};
 }
 
-SDL_FRect BoardRenderer::soundButtonRect(const Assets& assets) const {
-    const AlsLayout& L = assets.layout();
-    if (assets.hasOriginalArt()) {
-        Sprite s = assets.sprite("soundbutton_enabled");
-        if (!s.valid) s = assets.sprite("soundbutton_disabled");
-        if (s.valid) {
-            const float sw = s.logicalW > 0.0f ? s.logicalW : s.src.w;
-            const float sh = s.logicalH > 0.0f ? s.logicalH : s.src.h;
-            return SDL_FRect{float(L.soundButtonX), float(L.soundButtonY), sw, sh};
-        }
-    }
-    return SDL_FRect{float(L.soundButtonX), float(L.soundButtonY), 36.0f, 36.0f};
+SDL_FRect BoardRenderer::soundButtonRect(const GameView& view) const {
+    return view.soundBtn;
 }
 
-SDL_FRect BoardRenderer::musicButtonRect(const Assets& assets) const {
-    const AlsLayout& L = assets.layout();
-    if (assets.hasOriginalArt()) {
-        Sprite s = assets.sprite("musicbutton_enabled");
-        if (!s.valid) s = assets.sprite("musicbutton_disabled");
-        if (s.valid) {
-            const float sw = s.logicalW > 0.0f ? s.logicalW : s.src.w;
-            const float sh = s.logicalH > 0.0f ? s.logicalH : s.src.h;
-            return SDL_FRect{float(L.musicButtonX), float(L.musicButtonY), sw, sh};
-        }
-    }
-    return SDL_FRect{float(L.musicButtonX), float(L.musicButtonY), 36.0f, 36.0f};
+SDL_FRect BoardRenderer::musicButtonRect(const GameView& view) const {
+    return view.musicBtn;
 }

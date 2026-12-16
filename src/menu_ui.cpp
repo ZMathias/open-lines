@@ -13,13 +13,6 @@ constexpr float kPanelPadY = 4.0f;
 constexpr float kViewportMargin = 2.0f;
 constexpr float kGutterW = 24.0f;
 
-enum class CheckKind {
-    None,
-    Check,
-    RadioExact,
-    RadioApprox
-};
-
 float measureText(UiDraw& ui, const std::string& text, int size) {
     if (text.empty()) return 0.0f;
     const float w = ui.textWidth(text, size);
@@ -28,17 +21,17 @@ float measureText(UiDraw& ui, const std::string& text, int size) {
     return float(text.size()) * float(size) * 0.56f;
 }
 
-CheckKind evalVolumePreset(bool on, float vol, int presetPct) {
+MenuCheckKind evalVolumePreset(bool on, float vol, int presetPct) {
     const float clamped = std::clamp(vol, 0.0f, 1.0f);
     const int actualPct = int(std::lround(clamped * 100.0f));
     const bool isOff = !on || actualPct <= 0;
     if (presetPct == 0) {
-        return isOff ? CheckKind::RadioExact : CheckKind::None;
+        return isOff ? MenuCheckKind::RadioExact : MenuCheckKind::None;
     }
-    if (isOff) return CheckKind::None;
+    if (isOff) return MenuCheckKind::None;
 
     if (std::abs(actualPct - presetPct) <= 3) {
-        return CheckKind::RadioExact;
+        return MenuCheckKind::RadioExact;
     }
 
     static constexpr int kPresets[4] = {25, 50, 75, 100};
@@ -51,35 +44,35 @@ CheckKind evalVolumePreset(bool on, float vol, int presetPct) {
             bestPreset = p;
         }
     }
-    return (presetPct == bestPreset) ? CheckKind::RadioApprox : CheckKind::None;
+    return (presetPct == bestPreset) ? MenuCheckKind::RadioApprox : MenuCheckKind::None;
 }
 
-CheckKind entryCheckKind(const MenuEntry& entry, const MenuCheckState& state) {
+MenuCheckKind entryCheckKind(const MenuEntry& entry, const MenuCheckState& state) {
     const int id = entry.id;
-    if (id == MenuResumeOnStartup) return state.autosave ? CheckKind::Check : CheckKind::None;
-    if (id == MenuShowHints) return state.showHints ? CheckKind::Check : CheckKind::None;
-    if (id == MenuFullscreen) return state.fullscreen ? CheckKind::Check : CheckKind::None;
-    if (id == MenuPathPreview) return state.pathPreview ? CheckKind::Check : CheckKind::None;
-    if (id == MenuColorblind) return state.colorblind ? CheckKind::Check : CheckKind::None;
-    if (id == MenuReducedMotion) return state.reducedMotion ? CheckKind::Check : CheckKind::None;
-    if (id == MenuSfxToggle) return state.sfxOn ? CheckKind::Check : CheckKind::None;
-    if (id == MenuMusicToggle) return state.musicOn ? CheckKind::Check : CheckKind::None;
+    if (id == MenuResumeOnStartup) return state.autosave ? MenuCheckKind::Check : MenuCheckKind::None;
+    if (id == MenuShowHints) return state.showHints ? MenuCheckKind::Check : MenuCheckKind::None;
+    if (id == MenuFullscreen) return state.fullscreen ? MenuCheckKind::Check : MenuCheckKind::None;
+    if (id == MenuPathPreview) return state.pathPreview ? MenuCheckKind::Check : MenuCheckKind::None;
+    if (id == MenuColorblind) return state.colorblind ? MenuCheckKind::Check : MenuCheckKind::None;
+    if (id == MenuReducedMotion) return state.reducedMotion ? MenuCheckKind::Check : MenuCheckKind::None;
+    if (id == MenuSfxToggle) return state.sfxOn ? MenuCheckKind::Check : MenuCheckKind::None;
+    if (id == MenuMusicToggle) return state.musicOn ? MenuCheckKind::Check : MenuCheckKind::None;
 
     if (id >= MenuModeBase && id <= MenuModeBase + 7) {
         const int mode = modeForMenuIndex(id - MenuModeBase);
-        return (state.selectedModeHandle == mode) ? CheckKind::RadioExact : CheckKind::None;
+        return (state.selectedModeHandle == mode) ? MenuCheckKind::RadioExact : MenuCheckKind::None;
     }
 
     const int pref = (state.preferredSet >= 0 && state.preferredSet <= 3) ? state.preferredSet : 0;
-    if (id == MenuSizeAuto) return pref == 0 ? CheckKind::RadioExact : CheckKind::None;
-    if (id == MenuSize1) return pref == 1 ? CheckKind::RadioExact : CheckKind::None;
-    if (id == MenuSize2) return pref == 2 ? CheckKind::RadioExact : CheckKind::None;
-    if (id == MenuSize3) return pref == 3 ? CheckKind::RadioExact : CheckKind::None;
+    if (id == MenuSizeAuto) return pref == 0 ? MenuCheckKind::RadioExact : MenuCheckKind::None;
+    if (id == MenuSize1) return pref == 1 ? MenuCheckKind::RadioExact : MenuCheckKind::None;
+    if (id == MenuSize2) return pref == 2 ? MenuCheckKind::RadioExact : MenuCheckKind::None;
+    if (id == MenuSize3) return pref == 3 ? MenuCheckKind::RadioExact : MenuCheckKind::None;
 
     if (id >= MenuAssetPackBase && id <= MenuAssetPackMax) {
         return ((id - MenuAssetPackBase) == state.selectedAssetPack)
-            ? CheckKind::RadioExact
-            : CheckKind::None;
+            ? MenuCheckKind::RadioExact
+            : MenuCheckKind::None;
     }
 
     if (id >= MenuSfxPctBase && id <= MenuSfxPctBase + 100) {
@@ -88,7 +81,7 @@ CheckKind entryCheckKind(const MenuEntry& entry, const MenuCheckState& state) {
     if (id >= MenuMusicPctBase && id <= MenuMusicPctBase + 100) {
         return evalVolumePreset(state.musicOn, state.musicVolume, id - MenuMusicPctBase);
     }
-    return CheckKind::None;
+    return MenuCheckKind::None;
 }
 
 std::string entrySecondaryTag(const MenuEntry& entry, const MenuCheckState& state) {
@@ -279,6 +272,18 @@ char MenuBar::mnemonicChar(const std::string& label) {
 
 void MenuBar::syncState(const MenuCheckState& state) {
     syncEntryTree(model_, state);
+}
+
+void MenuBar::prepareEntries(const MenuCheckState& state) {
+    syncEntryTree(model_, state);
+}
+
+MenuCheckKind MenuBar::entryCheckKind(const MenuEntry& entry, const MenuCheckState& state) {
+    return ::entryCheckKind(entry, state);
+}
+
+std::string MenuBar::entryTag(const MenuEntry& entry, const MenuCheckState& state) {
+    return entrySecondaryTag(entry, state);
 }
 
 void MenuBar::layoutTopBar(UiDraw& ui, int logicalW) {
@@ -592,23 +597,23 @@ void MenuBar::draw(UiDraw& ui, int logicalW, int logicalH,
                                       : activeBranch ? SDL_Color{236, 245, 255, 255}
                                                      : SDL_Color{214, 226, 242, 255};
 
-            const CheckKind chk = entryCheckKind(e, state);
-            if (chk != CheckKind::None) {
+            const MenuCheckKind chk = entryCheckKind(e, state);
+            if (chk != MenuCheckKind::None) {
                 const float cx = r.x + 12.0f;
                 const float cy = r.y + r.h * 0.5f;
                 const SDL_Color glyphColor = !e.enabled ? SDL_Color{96, 108, 126, 200}
                                            : hover ? SDL_Color{255, 255, 255, 255}
                                                    : SDL_Color{132, 212, 255, 255};
-                if (chk == CheckKind::Check) {
+                if (chk == MenuCheckKind::Check) {
                     ui.drawCheckmark(cx, cy, 11.5f, glyphColor);
-                } else if (chk == CheckKind::RadioExact) {
+                } else if (chk == MenuCheckKind::RadioExact) {
                     const SDL_Color haloColor = hover ? SDL_Color{255, 255, 255, 44}
                                                       : SDL_Color{110, 195, 255, 52};
                     const SDL_Color ringColor = !e.enabled ? SDL_Color{96, 108, 126, 175}
                                               : hover ? SDL_Color{232, 246, 255, 220}
                                                       : SDL_Color{96, 172, 245, 195};
                     ui.drawRadioMark(cx, cy, 4.5f, true, ringColor, glyphColor, haloColor);
-                } else if (chk == CheckKind::RadioApprox) {
+                } else if (chk == MenuCheckKind::RadioApprox) {
                     const SDL_Color ringColor = !e.enabled ? SDL_Color{96, 108, 126, 175}
                                               : hover ? SDL_Color{245, 250, 255, 240}
                                                       : SDL_Color{116, 188, 246, 215};

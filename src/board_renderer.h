@@ -4,6 +4,7 @@
 
 #include "assets.h"
 #include "game.h"
+#include "game_view.h"
 #include "ui_draw.h"
 #include "ui_types.h"
 
@@ -28,6 +29,8 @@ struct BoardViewState {
     bool hasHintOffer = false;
     float hintCloudProgress = 1.0f; // 0..1 pop-in
     float hintCloudIdleTime = 0.0f;
+    bool showTouchControls = false;
+    int pressedTouchBtn = -1; // 0=undo, 1=new, 2=menu, 3=sound, 4=music
 };
 
 // Renders the native-resolution gameplay board, pieces, animations, FX, HUD,
@@ -49,14 +52,14 @@ public:
     void triggerIdleGlintForTest(int x, int y);
 
     void render(UiDraw& ui, const Assets& assets, const Game& game,
-                const BoardViewState& state, int canvasW, int canvasH);
+                const BoardViewState& state, const GameView& view);
 
-    bool cellAt(const Assets& assets, float canvasX, float canvasY, int& cx, int& cy) const;
-    SDL_FRect hintCloudRect(const Assets& assets, float hintCloudProgress,
-                            float hintCloudIdleTime, int canvasW, int canvasH,
+    bool cellAt(const GameView& view, float canvasX, float canvasY, int& cx, int& cy) const;
+    SDL_FRect hintCloudRect(const Assets& assets, const GameView& view,
+                            float hintCloudProgress, float hintCloudIdleTime,
                             bool reducedMotion) const;
-    SDL_FRect soundButtonRect(const Assets& assets) const;
-    SDL_FRect musicButtonRect(const Assets& assets) const;
+    SDL_FRect soundButtonRect(const GameView& view) const;
+    SDL_FRect musicButtonRect(const GameView& view) const;
 
     const SpriteCache& sprites() const { return sprites_; }
     bool idleGlintActive() const { return glintActive_; }
@@ -70,16 +73,19 @@ private:
                    float x, float y, float scale, float animTime,
                    bool reducedMotion, bool colorblind) const;
     void drawBoardPiece(UiDraw& ui, const Assets& assets, const Game& game,
-                        const BoardViewState& state, int x, int y, const Piece& p) const;
+                        const BoardViewState& state, const GameView& view,
+                        int x, int y, const Piece& p) const;
     void drawDissolveSparkle(const Assets& assets, float cx, float cy, float u) const;
-    void drawMovePath(const Assets& assets, const std::vector<Cell>& path,
+    void drawMovePath(const Assets& assets, const GameView& view,
+                      const std::vector<Cell>& path,
                       float animTime, bool reducedMotion) const;
-    void drawCellHighlight(const Assets& assets, int x, int y,
+    void drawCellHighlight(const Assets& assets, const GameView& view, int x, int y,
                            SDL_Color color, bool fill) const;
-    void drawSelectionGlow(const Assets& assets, const BoardViewState& state) const;
-    void drawIdleGlint(const Assets& assets, const Game& game) const;
+    void drawSelectionGlow(const Assets& assets, const GameView& view,
+                           const BoardViewState& state) const;
+    void drawIdleGlint(const Assets& assets, const GameView& view, const Game& game) const;
     void drawHud(UiDraw& ui, const Assets& assets, const Game& game,
-                 const BoardViewState& state) const;
+                 const BoardViewState& state, const GameView& view) const;
 
     SDL_Renderer* renderer_ = nullptr;
     SpriteCache sprites_{};

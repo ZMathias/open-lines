@@ -77,10 +77,11 @@ rand() = (state >> 16) & 0x7FFF
 ```
 
 `srand` (`FUN_0060d7b8`) stores the seed and advances once, so the first
-`rand()` after `srand(s)` uses `s * 0x015A4E35 + 1`. The port implements the
-same generator (`OriginalRng` in `src/game.h`), including the extra advance.
-The seed is still chosen from the clock at process start, so two runs do not
-share a sequence; a fixed `setSeed` reproduces a whole game.
+`rand()` after `srand(s)` uses `s * 0x015A4E35 + 1`. Rather than replicating the
+32-bit LCG and plain `%` modulo bias, the port uses a 64-bit `xoshiro256**`
+generator (`GameRng` in `src/game.h`) seeded via SplitMix64 with rejection-sampled
+unbiased bounded draws (`GameRng::bounded`), eliminating the ~7.1% Regular early-color
+modulo skew while keeping startup seeding and fixed `--seed` determinism.
 
 Bounded draws are plain modulo, as in the original:
 

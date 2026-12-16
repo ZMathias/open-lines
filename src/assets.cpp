@@ -450,6 +450,26 @@ const Texture* Assets::hintImage(const std::string& key) const {
     return it == hintImages_.end() ? nullptr : &it->second;
 }
 
+Sprite Assets::hintSprite(const std::string& key) const {
+    if (Sprite direct = sprite(key); direct.valid) return direct;
+    static constexpr struct {
+        const char* hintKey;
+        const char* spriteName;
+    } kAliases[] = {
+        {"twocolor", "twocolorgreenyellow"},
+        {"bucket", "eimer"},
+        {"multi", "3x"},
+        {"fan", "propeller0"},
+    };
+    const std::string lower = toLower(key);
+    for (const auto& entry : kAliases) {
+        if (lower == entry.hintKey) {
+            return sprite(entry.spriteName);
+        }
+    }
+    return {};
+}
+
 const Texture& Assets::tutorialPage(int index) const {
     static const Texture empty{};
     if (index < 0 || index >= int(tutorialPages_.size())) return empty;
@@ -926,7 +946,21 @@ bool Assets::loadSetVisuals(SDL_Renderer* renderer, const std::string& dir,
     sheet_.w = sheet.w;
     sheet_.h = sheet.h;
 
+    auto sampleCorner = [&](int refX, int refY) -> SDL_Color {
+        const int px = std::clamp(int(std::lround(float(refX) * sheetScaleX)), 0, std::max(0, sheet.w - 1));
+        const int py = std::clamp(int(std::lround(float(refY) * sheetScaleY)), 0, std::max(0, sheet.h - 1));
+        const size_t idx = (size_t(py) * size_t(sheet.w) + size_t(px)) * 4;
+        if (idx + 3 >= sheet.px.size()) return SDL_Color{108, 138, 174, 255};
+        return SDL_Color{sheet.px[idx], sheet.px[idx + 1], sheet.px[idx + 2], 255};
+    };
+    layout_.bgTL = sampleCorner(20, 20);
+    layout_.bgTR = sampleCorner(1253, 20);
+    layout_.bgBL = sampleCorner(20, 870);
+    layout_.bgBR = sampleCorner(1253, 870);
+
     // Background scaled once to the selected size (keeping asset pack resolution).
+    // On Android we always compose Backdrop dynamically, saving an extra ~18 MB texture.
+#ifndef __ANDROID__
     const int targetBgW = std::max(1, int(std::lround(float(layout_.backgroundW) * sheetScaleX)));
     const int targetBgH = std::max(1, int(std::lround(float(layout_.backgroundH) * sheetScaleY)));
     Image bg = sheet;
@@ -936,6 +970,7 @@ bool Assets::loadSetVisuals(SDL_Renderer* renderer, const std::string& dir,
     background_.tex = makeTexture(renderer, bg.px.data(), bg.w, bg.h, SDL_SCALEMODE_LINEAR);
     background_.w = bg.w;
     background_.h = bg.h;
+#endif
 
     // Title atlas.
     Image title;
@@ -1069,7 +1104,11 @@ bool Assets::loadSetVisuals(SDL_Renderer* renderer, const std::string& dir,
         }
     }
 
+#ifdef __ANDROID__
+    return sheet_.tex && balls_.tex;
+#else
     return background_.tex && balls_.tex;
+#endif
 }
 
 bool Assets::loadOriginal(SDL_Renderer* renderer, const std::string& dir,
@@ -1151,7 +1190,11 @@ bool Assets::loadOriginal(SDL_Renderer* renderer, const std::string& dir,
     // Music
     musicData_ = readBytes(dir + "/sound/Cosmic.XM");
 
+#ifdef __ANDROID__
+    return sheet_.tex && balls_.tex;
+#else
     return background_.tex && balls_.tex;
+#endif
 }
 
 void Assets::makePlaceholder(SDL_Renderer* renderer) {

@@ -1,4 +1,5 @@
 #include "persistence.h"
+#include "platform.h"
 
 #include <SDL3/SDL.h>
 
@@ -86,8 +87,7 @@ bool writeFileAtomically(const std::string& path, const std::string& content) {
 }
 
 std::string exeBase() {
-    const char* b = SDL_GetBasePath();
-    return b ? std::string(b) : std::string();
+    return Platform::assetRoot();
 }
 
 std::string localDate(const char* format) {

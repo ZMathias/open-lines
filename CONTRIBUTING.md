@@ -37,7 +37,13 @@ SDL_VIDEODRIVER=offscreen ./arcade-lines --rules-test
 
 # Visual smoke tests.
 SDL_VIDEODRIVER=offscreen ./arcade-lines --screenshot /tmp/game.bmp --screen game
+
+# Responsive phone/tablet layout assertions and screenshot matrix.
+SDL_VIDEODRIVER=offscreen ./build/arcade-lines --layout-test
+./tools/layout_matrix.sh
 ```
+
+For Android setup and APK builds, see [docs/android.md](docs/android.md).
 
 `--selftest` and `--rules-test` must pass before a pull request is merged.
 Add a `--rules-test` case whenever you change a rule.

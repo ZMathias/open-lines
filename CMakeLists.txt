@@ -8,30 +8,62 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(ARCADELINES_WIN32_CONSOLE "Keep a console window attached on Windows" OFF)
 set(ARCADELINES_INSTALL_PACK "hd_2x" CACHE STRING "Asset pack bundled during install")
 
-add_executable(arcade-lines
+set(ARCADELINES_SOURCES
     src/main.cpp
     src/app.cpp
     src/assets.cpp
     src/audio.cpp
+    src/backdrop.cpp
     src/blowfish.cpp
     src/board_renderer.cpp
     src/dialogs.cpp
     src/game.cpp
+    src/game_view.cpp
     src/hints.cpp
     src/level.cpp
     src/menu_ui.cpp
     src/persistence.cpp
+    src/platform.cpp
+    src/touch_menu.cpp
     src/ui_draw.cpp
+    src/view_metrics.cpp
 )
 
-target_include_directories(arcade-lines PRIVATE src)
+if(ANDROID)
+    add_library(main SHARED ${ARCADELINES_SOURCES} src/android_assets.cpp)
+    set(ARCADELINES_TARGET main)
 
-if((WIN32 AND NOT MINGW) OR CMAKE_TOOLCHAIN_FILE MATCHES "vcpkg" OR DEFINED VCPKG_TARGET_TRIPLET)
+    set(SDL_SHARED ON CACHE BOOL "" FORCE)
+    set(SDL_STATIC OFF CACHE BOOL "" FORCE)
+    set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+    set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(SDL_ANDROID_JAR OFF CACHE BOOL "" FORCE)
+    add_subdirectory(third_party/SDL EXCLUDE_FROM_ALL)
+
+    set(_arcadelines_prev_shared "${BUILD_SHARED_LIBS}")
+    set(BUILD_SHARED_LIBS OFF)
+    set(SDLTTF_VENDORED OFF CACHE BOOL "" FORCE)
+    set(SDLTTF_PLUTOSVG OFF CACHE BOOL "" FORCE)
+    set(SDLTTF_HARFBUZZ ON CACHE BOOL "" FORCE)
+    set(SDLTTF_SAMPLES OFF CACHE BOOL "" FORCE)
+    add_subdirectory(third_party/SDL_ttf EXCLUDE_FROM_ALL)
+    set(BUILD_SHARED_LIBS "${_arcadelines_prev_shared}")
+
     set(_prefer_cmake_config ON)
 else()
-    set(_prefer_cmake_config OFF)
+    add_executable(arcade-lines ${ARCADELINES_SOURCES})
+    set(ARCADELINES_TARGET arcade-lines)
+
+    if((WIN32 AND NOT MINGW) OR CMAKE_TOOLCHAIN_FILE MATCHES "vcpkg" OR DEFINED VCPKG_TARGET_TRIPLET)
+        set(_prefer_cmake_config ON)
+    else()
+        set(_prefer_cmake_config OFF)
+    endif()
 endif()
 
+target_include_directories(${ARCADELINES_TARGET} PRIVATE src)
+
+if(NOT ANDROID)
 if(_prefer_cmake_config)
     find_package(SDL3 CONFIG QUIET)
     find_package(SDL3_ttf CONFIG QUIET)
@@ -56,47 +88,52 @@ endif()
 if(NOT Vorbis_FOUND AND PkgConfig_FOUND)
     pkg_check_modules(VORBIS QUIET IMPORTED_TARGET vorbisfile vorbis ogg)
 endif()
+endif()
 
 if(TARGET SDL3::SDL3)
-    target_link_libraries(arcade-lines PRIVATE SDL3::SDL3)
+    target_link_libraries(${ARCADELINES_TARGET} PRIVATE SDL3::SDL3)
 elseif(TARGET PkgConfig::SDL3)
-    target_link_libraries(arcade-lines PRIVATE PkgConfig::SDL3)
+    target_link_libraries(${ARCADELINES_TARGET} PRIVATE PkgConfig::SDL3)
 else()
     find_package(SDL3 CONFIG REQUIRED)
-    target_link_libraries(arcade-lines PRIVATE SDL3::SDL3)
+    target_link_libraries(${ARCADELINES_TARGET} PRIVATE SDL3::SDL3)
 endif()
 
 if(TARGET SDL3_ttf::SDL3_ttf)
-    target_link_libraries(arcade-lines PRIVATE SDL3_ttf::SDL3_ttf)
+    target_link_libraries(${ARCADELINES_TARGET} PRIVATE SDL3_ttf::SDL3_ttf)
 elseif(TARGET PkgConfig::SDL3TTF)
-    target_link_libraries(arcade-lines PRIVATE PkgConfig::SDL3TTF)
+    target_link_libraries(${ARCADELINES_TARGET} PRIVATE PkgConfig::SDL3TTF)
 else()
     find_package(SDL3_ttf CONFIG REQUIRED)
-    target_link_libraries(arcade-lines PRIVATE SDL3_ttf::SDL3_ttf)
+    target_link_libraries(${ARCADELINES_TARGET} PRIVATE SDL3_ttf::SDL3_ttf)
 endif()
 
 if(TARGET libopenmpt::libopenmpt)
-    target_link_libraries(arcade-lines PRIVATE libopenmpt::libopenmpt)
+    target_link_libraries(${ARCADELINES_TARGET} PRIVATE libopenmpt::libopenmpt)
 elseif(TARGET PkgConfig::OPENMPT)
-    target_link_libraries(arcade-lines PRIVATE PkgConfig::OPENMPT)
+    target_link_libraries(${ARCADELINES_TARGET} PRIVATE PkgConfig::OPENMPT)
 else()
     find_package(libopenmpt CONFIG REQUIRED)
-    target_link_libraries(arcade-lines PRIVATE libopenmpt::libopenmpt)
+    target_link_libraries(${ARCADELINES_TARGET} PRIVATE libopenmpt::libopenmpt)
 endif()
 
 if(TARGET Vorbis::vorbisfile)
-    target_link_libraries(arcade-lines PRIVATE Vorbis::vorbisfile)
+    target_link_libraries(${ARCADELINES_TARGET} PRIVATE Vorbis::vorbisfile)
 elseif(TARGET PkgConfig::VORBIS)
-    target_link_libraries(arcade-lines PRIVATE PkgConfig::VORBIS)
+    target_link_libraries(${ARCADELINES_TARGET} PRIVATE PkgConfig::VORBIS)
 else()
     find_package(Vorbis CONFIG REQUIRED)
-    target_link_libraries(arcade-lines PRIVATE Vorbis::vorbisfile)
+    target_link_libraries(${ARCADELINES_TARGET} PRIVATE Vorbis::vorbisfile)
+endif()
+
+if(ANDROID)
+    target_link_libraries(${ARCADELINES_TARGET} PRIVATE log)
 endif()
 
 if(MSVC)
-    target_compile_options(arcade-lines PRIVATE /W4 /utf-8)
+    target_compile_options(${ARCADELINES_TARGET} PRIVATE /W4 /utf-8)
 else()
-    target_compile_options(arcade-lines PRIVATE -Wall -Wextra -Wpedantic)
+    target_compile_options(${ARCADELINES_TARGET} PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
 if(WIN32)
@@ -106,6 +143,7 @@ if(WIN32)
     )
 endif()
 
+if(NOT ANDROID)
 if(WIN32)
     set(ARCADELINES_INSTALL_BINDIR ".")
     set(ARCADELINES_INSTALL_FONTDIR "assets")
@@ -309,7 +347,9 @@ include(CTest)
 if(BUILD_TESTING)
     add_test(NAME rules COMMAND arcade-lines --rules-test)
     add_test(NAME selftest COMMAND arcade-lines --selftest)
-    set_tests_properties(rules selftest PROPERTIES
+    add_test(NAME layout COMMAND arcade-lines --layout-test)
+    set_tests_properties(rules selftest layout PROPERTIES
         ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy"
         TIMEOUT 180)
+endif()
 endif()

@@ -2,28 +2,63 @@
 #include "level.h"
 
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <deque>
 #include <iosfwd>
 #include <string>
 #include <vector>
 
-// The original links the 32-bit linear congruential generator from its
-// compiler's C runtime.  rand() advances the state and returns bits 16..30;
-// srand() stores the seed and immediately advances once, so the first rand()
-// after srand(s) uses s * 0x015A4E35 + 1.  Reproducing both the generator and
-// the advance makes a ported game follow the original's sequence exactly.
-struct OriginalRng {
-    uint32_t state = 1;
+// 64-bit xoshiro256** PRNG seeded via SplitMix64, with rejection-sampled
+// bounded draws to avoid 32-bit LCG modulo bias and lattice correlation.
+struct GameRng {
+    std::array<uint64_t, 4> s{
+        0x9E3779B97F4A7C15ull,
+        0xBF58476D1CE4E5B9ull,
+        0x94D049BB133111EBull,
+        0x369DEA0F31A53F85ull
+    };
 
-    void srand(uint32_t seed) {
-        state = seed;
-        next();
+    static uint64_t splitMix64(uint64_t& x) {
+        x += 0x9E3779B97F4A7C15ull;
+        uint64_t z = x;
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+        return z ^ (z >> 31);
     }
 
-    uint32_t next() {
-        state = state * 0x015A4E35u + 1u;
-        return (state >> 16) & 0x7FFFu;
+    void seed(uint64_t seedVal) {
+        uint64_t x = seedVal;
+        for (uint64_t& lane : s) lane = splitMix64(x);
+        if ((s[0] | s[1] | s[2] | s[3]) == 0) {
+            s[0] = 0x9E3779B97F4A7C15ull;
+        }
+    }
+
+    void seedState(const std::array<uint64_t, 4>& raw) {
+        s = raw;
+        if ((s[0] | s[1] | s[2] | s[3]) == 0) seed(1);
+    }
+
+    uint64_t next() {
+        const uint64_t result = std::rotl(s[1] * 5ull, 7) * 9ull;
+        const uint64_t t = s[1] << 17;
+        s[2] ^= s[0];
+        s[3] ^= s[1];
+        s[1] ^= s[2];
+        s[0] ^= s[3];
+        s[2] ^= t;
+        s[3] = std::rotl(s[3], 45);
+        return result;
+    }
+
+    // Uniform integer in [0, bound) without modulo bias.
+    uint64_t bounded(uint64_t bound) {
+        if (bound <= 1) return 0;
+        const uint64_t threshold = (uint64_t(0) - bound) % bound;
+        uint64_t r = next();
+        while (r < threshold) r = next();
+        return r % bound;
     }
 };
 
@@ -173,7 +208,8 @@ public:
     bool saveState(std::ostream& out) const;
     bool loadState(std::istream& in);
 
-    // For tests / tooling.
+    // For tests / tooling / startup entropy.
+    void seedRandom();
     void setSeed(uint32_t seed);
     uint32_t seed() const { return seed_; }
     void debugClearBoard();
@@ -201,7 +237,7 @@ private:
         std::array<int, N + 1> rowLengthHist{};
         std::array<int, 33> comboHist{};
         std::vector<Piece> preview;
-        OriginalRng rng;
+        GameRng rng;
         float timeAccum = 0;
         bool gameOver = false;
         bool comboClearedThisMove = false;
@@ -290,7 +326,7 @@ private:
     int spawnRefillGuards_ = 0;
     std::vector<PieceKind> queuedSpecials_;
 
-    OriginalRng rng_;
+    GameRng rng_;
     uint32_t seed_ = 1;
     float timeAccum_ = 0;
 

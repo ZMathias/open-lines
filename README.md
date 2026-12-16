@@ -40,6 +40,10 @@ make -j
 ./arcade-lines
 ```
 
+### Android
+
+See [docs/android.md](docs/android.md) for SDK/NDK/vcpkg setup, building `app-debug.apk`, sideloading via `adb`, and desktop simulation flags (`--form-factor`, `--insets`, `--layout-test`).
+
 ## Original data
 
 The port can read the original game data directly from an extracted

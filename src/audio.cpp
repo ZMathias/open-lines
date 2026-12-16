@@ -82,6 +82,15 @@ bool Audio::init(const Assets& assets) {
     return true;
 }
 
+void Audio::setPaused(bool paused) {
+    if (!stream_) return;
+    if (paused) {
+        SDL_PauseAudioStreamDevice(stream_);
+    } else {
+        SDL_ResumeAudioStreamDevice(stream_);
+    }
+}
+
 void Audio::shutdown() {
     if (stream_) {
         // Destroying the stream stops and joins the audio thread, so the voice

@@ -33,6 +33,13 @@ struct MenuLayout {
     std::vector<SDL_FRect> panels;
 };
 
+enum class MenuCheckKind {
+    None,
+    Check,
+    RadioExact,
+    RadioApprox
+};
+
 struct MenuCheckState {
     int selectedModeHandle = 2;
     int activeSizeSet = 1;
@@ -84,6 +91,9 @@ public:
     int height() const { return MENU_BAR_H; }
 
     const std::vector<MenuEntry>& entries() const { return model_; }
+    void prepareEntries(const MenuCheckState& state);
+    static MenuCheckKind entryCheckKind(const MenuEntry& entry, const MenuCheckState& state);
+    static std::string entryTag(const MenuEntry& entry, const MenuCheckState& state);
     static std::string displayLabel(const std::string& label);
     static std::string shortcutLabel(const std::string& label);
     static char mnemonicChar(const std::string& label);

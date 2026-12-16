@@ -1,5 +1,9 @@
 #include "app.h"
 #include "blowfish.h"
+#include "platform.h"
+#ifdef __ANDROID__
+#include "android_assets.h"
+#endif
 
 #include <SDL3_ttf/SDL_ttf.h>
 
@@ -28,6 +32,8 @@ bool App::init(const std::string& cliData, bool fullscreen, bool mute,
     persistOnExit_ = !ephemeral;
     initialized_ = false;
 
+    Platform::applyHints();
+
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)) {
         std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         return false;
@@ -40,6 +46,34 @@ bool App::init(const std::string& cliData, bool fullscreen, bool mute,
     }
     ttfInitialized_ = true;
 
+    if (Platform::isAndroid()) {
+        window_ = SDL_CreateWindow("Arcade Lines", 0, 0,
+                                   SDL_WINDOW_FULLSCREEN | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+        if (!window_) {
+            std::fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError());
+            return false;
+        }
+        renderer_ = SDL_CreateRenderer(window_, nullptr);
+        if (!renderer_) {
+            std::fprintf(stderr, "SDL_CreateRenderer failed: %s\n", SDL_GetError());
+            return false;
+        }
+        SDL_SetRenderVSync(renderer_, 1);
+        SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+#ifdef __ANDROID__
+        if (!AndroidAssets::ensureExtracted(renderer_, Platform::assetRoot())) {
+            std::fprintf(stderr, "Failed to extract Android assets\n");
+            return false;
+        }
+#endif
+    }
+
+    if (renderer_) {
+        if (SDL_PropertiesID props = SDL_GetRendererProperties(renderer_)) {
+            maxTexSize_ = int(SDL_GetNumberProperty(props, SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 0));
+        }
+    }
+
     dataDir_ = Persistence::findDataDir(cliData);
     refreshAssetPacks();
 
@@ -51,6 +85,14 @@ bool App::init(const std::string& cliData, bool fullscreen, bool mute,
         if (cliData.empty() && !settings_.assetPack.empty()) {
             for (int i = 0; i < int(assetPacks_.size()); ++i) {
                 if (assetPacks_[size_t(i)].id == settings_.assetPack) {
+                    dataDir_ = assetPacks_[size_t(i)].path;
+                    selectedAssetPack_ = i;
+                    break;
+                }
+            }
+        } else if (cliData.empty() && Platform::isAndroid()) {
+            for (int i = 0; i < int(assetPacks_.size()); ++i) {
+                if (assetPacks_[size_t(i)].id == "hd_2x") {
                     dataDir_ = assetPacks_[size_t(i)].path;
                     selectedAssetPack_ = i;
                     break;
@@ -70,30 +112,36 @@ bool App::init(const std::string& cliData, bool fullscreen, bool mute,
     cliSize_ = (cliSize >= 1 && cliSize <= 3) ? cliSize : 0;
 
     const int prefSet = effectivePreferredSet();
-    int defWinW = 1273;
-    int defWinH = 890 + MENU_BAR_H;
-    if (prefSet == 1) {
-        defWinW = 578;
-        defWinH = 404 + MENU_BAR_H;
-    } else if (prefSet == 2) {
-        defWinW = 913;
-        defWinH = 638 + MENU_BAR_H;
+    if (!Platform::isAndroid()) {
+        int defWinW = 1273;
+        int defWinH = 890 + MENU_BAR_H;
+        if (prefSet == 1) {
+            defWinW = 578;
+            defWinH = 404 + MENU_BAR_H;
+        } else if (prefSet == 2) {
+            defWinW = 913;
+            defWinH = 638 + MENU_BAR_H;
+        }
+        const int initWinW = (cliWinW_ > 0 && cliWinH_ > 0) ? cliWinW_ : defWinW;
+        const int initWinH = (cliWinW_ > 0 && cliWinH_ > 0) ? cliWinH_ : defWinH;
+        window_ = SDL_CreateWindow("Arcade Lines", initWinW, initWinH,
+                                   SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+        if (!window_) {
+            std::fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError());
+            return false;
+        }
+        renderer_ = SDL_CreateRenderer(window_, nullptr);
+        if (!renderer_) {
+            std::fprintf(stderr, "SDL_CreateRenderer failed: %s\n", SDL_GetError());
+            return false;
+        }
+        SDL_SetRenderVSync(renderer_, 1);
+        SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+        if (SDL_PropertiesID props = SDL_GetRendererProperties(renderer_)) {
+            maxTexSize_ = int(SDL_GetNumberProperty(props, SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 0));
+        }
+        refreshAssetPacks();
     }
-    const int initWinW = (cliWinW_ > 0 && cliWinH_ > 0) ? cliWinW_ : defWinW;
-    const int initWinH = (cliWinW_ > 0 && cliWinH_ > 0) ? cliWinH_ : defWinH;
-    window_ = SDL_CreateWindow("Arcade Lines", initWinW, initWinH,
-                               SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
-    if (!window_) {
-        std::fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError());
-        return false;
-    }
-    renderer_ = SDL_CreateRenderer(window_, nullptr);
-    if (!renderer_) {
-        std::fprintf(stderr, "SDL_CreateRenderer failed: %s\n", SDL_GetError());
-        return false;
-    }
-    SDL_SetRenderVSync(renderer_, 1);
-    SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
 
     refreshDisplayMetrics();
 
@@ -131,11 +179,13 @@ bool App::init(const std::string& cliData, bool fullscreen, bool mute,
     }
 
     applySettings();
-    // Match 0x00493f84: seed the PRNG once at process startup rather than per game.
-    const uint32_t initSeed = (cliSeed_ != 0)
-        ? cliSeed_
-        : (uint32_t(std::time(nullptr)) ^ uint32_t(SDL_GetTicks()));
-    game_.setSeed(initSeed);
+    // Seed once at process startup rather than per game (0x00493f84 semantics),
+    // using full 256-bit entropy unless a deterministic --seed was requested.
+    if (cliSeed_ != 0) {
+        game_.setSeed(cliSeed_);
+    } else {
+        game_.seedRandom();
+    }
 
     if (!levels_.empty()) {
         if (!ephemeral_ && settings_.autosave &&
@@ -162,19 +212,90 @@ bool App::init(const std::string& cliData, bool fullscreen, bool mute,
         ui_.setTextScale(uiScale());
     }
     initialized_ = true;
+    if (!ephemeral_) {
+        SDL_AddEventWatch(App::onWatchEvent, this);
+        eventWatchInstalled_ = true;
+    }
+    return true;
+}
+
+void App::persistState() {
+    if (!initialized_ || !persistOnExit_) return;
+    if (settings_.autosave && !game_.isBusy() && !game_.moveAnim().active &&
+        game_.moves() > 0 && !game_.gameOver()) {
+        Persistence::saveSession(prefPath_, game_, selectedLevel_);
+    }
+    saveCurrentSettings();
+    Persistence::saveHighscores(prefPath_, highscores_);
+    Persistence::saveStatistics(prefPath_, allTime_);
+}
+
+void App::reloadGpuResources() {
+    if (!renderer_) return;
+    if (gameFrame_) {
+        SDL_DestroyTexture(gameFrame_);
+        gameFrame_ = nullptr;
+    }
+    gameFrameW_ = gameFrameH_ = 0;
+    if (frame_) {
+        SDL_DestroyTexture(frame_);
+        frame_ = nullptr;
+    }
+    frameW_ = frameH_ = 0;
+
+    const int prefSet = effectivePreferredSet();
+    const int maxW = (prefSet == 0) ? maxDisplayW_ : 0;
+    const int maxH = (prefSet == 0 && maxDisplayH_ > 0)
+                         ? std::max(240, maxDisplayH_ - int(std::ceil(float(MENU_BAR_H) * displayScale_)))
+                         : 0;
+    std::string err;
+    assets_.load(renderer_, dataDir_, &err, maxW, maxH, prefSet);
+    boardRenderer_.rebuildSprites(assets_);
+    ui_.setAssets(&assets_);
+    boardUi_.setAssets(&assets_);
+    ui_.clearTextCache();
+    boardUi_.clearTextCache();
+    updateFrameMetrics();
+}
+
+bool SDLCALL App::onWatchEvent(void* userdata, SDL_Event* event) {
+    App* self = static_cast<App*>(userdata);
+    if (!self || !event) return true;
+    switch (event->type) {
+    case SDL_EVENT_WILL_ENTER_BACKGROUND:
+        self->persistState();
+        self->audio_.setPaused(true);
+        self->windowMinimized_ = true;
+        break;
+    case SDL_EVENT_DID_ENTER_BACKGROUND:
+        self->windowMinimized_ = true;
+        break;
+    case SDL_EVENT_WILL_ENTER_FOREGROUND:
+        self->windowMinimized_ = false;
+        break;
+    case SDL_EVENT_DID_ENTER_FOREGROUND:
+        self->windowMinimized_ = false;
+        self->audio_.setPaused(false);
+        break;
+    case SDL_EVENT_LOW_MEMORY:
+        self->persistState();
+        break;
+    case SDL_EVENT_TERMINATING:
+        self->persistState();
+        self->running_ = false;
+        break;
+    default:
+        break;
+    }
     return true;
 }
 
 void App::shutdown() {
-    if (initialized_ && persistOnExit_) {
-        if (settings_.autosave && !game_.isBusy() && !game_.moveAnim().active &&
-            game_.moves() > 0 && !game_.gameOver()) {
-            Persistence::saveSession(prefPath_, game_, selectedLevel_);
-        }
-        saveCurrentSettings();
-        Persistence::saveHighscores(prefPath_, highscores_);
-        Persistence::saveStatistics(prefPath_, allTime_);
+    if (eventWatchInstalled_) {
+        SDL_RemoveEventWatch(App::onWatchEvent, this);
+        eventWatchInstalled_ = false;
     }
+    persistState();
 
     if (window_ && screen_ == Screen::NameEntry) {
         SDL_StopTextInput(window_);
@@ -224,6 +345,7 @@ void App::setScreen(Screen next) {
     }
     if (screen_ == next) return;
     menuBar_.close();
+    touchMenu_.close();
     if (screen_ == Screen::Confirm && next != Screen::Confirm) {
         pendingModeSwitch_ = -1;
     }
@@ -234,6 +356,7 @@ void App::setScreen(Screen next) {
         hints_.closeOpenHint(false);
     }
     screen_ = next;
+    dialogs_.resetScroll();
     dragCandidate_ = false;
     dragSourceX_ = dragSourceY_ = -1;
     deselectOnRelease_ = false;
@@ -242,6 +365,16 @@ void App::setScreen(Screen next) {
         boardHoverX_ = boardHoverY_ = -1;
     }
     if (screen_ == Screen::NameEntry && window_) {
+        dialogs_.setMetrics(currentViewMetrics());
+        const SDL_FRect ib = dialogs_.nameInputRect(logicalWidth(), logicalHeight());
+        const float winPerUi = uiScale() / std::max(0.5f, pixelDensity_);
+        SDL_Rect area{
+            int(std::floor(ib.x * winPerUi)),
+            int(std::floor(ib.y * winPerUi)),
+            std::max(1, int(std::ceil(ib.w * winPerUi))),
+            std::max(1, int(std::ceil(ib.h * winPerUi)))
+        };
+        SDL_SetTextInputArea(window_, &area, 0);
         SDL_StartTextInput(window_);
     }
 }
@@ -270,7 +403,7 @@ void App::applyAudioSettings() {
 
 void App::applySettings() {
     applyAudioSettings();
-    if (window_) {
+    if (window_ && !Platform::isAndroid()) {
         SDL_SetWindowFullscreen(window_, effectiveFullscreen());
     }
 }
@@ -326,6 +459,7 @@ void App::refreshDisplayMetrics() {
         maxDisplayW_ = 0;
         maxDisplayH_ = 0;
     }
+    Platform::updateFromWindow(window_, displayScale_);
     if (std::getenv("ARCADELINES_DEBUG_DISPLAY")) {
         std::fprintf(stderr,
                      "display=%u scale=%.2f density=%.2f usable=%dx%d+%d+%d maxPx=%dx%d\n",
@@ -337,6 +471,12 @@ void App::refreshDisplayMetrics() {
 
 void App::applyWindowSize() {
     if (!window_) return;
+    if (Platform::isAndroid()) {
+        SDL_SyncWindow(window_);
+        refreshDisplayMetrics();
+        updateFrameMetrics();
+        return;
+    }
     const float winPerLogical = displayScale_ / std::max(0.5f, pixelDensity_);
     const int minWinW = std::max(320, int(std::lround(480.0f * winPerLogical)));
     const int minWinH = std::max(240, int(std::lround(360.0f * winPerLogical)));
@@ -434,6 +574,12 @@ void App::setGraphicsSize(int set) {
 void App::refreshAssetPacks() {
     namespace fs = std::filesystem;
     assetPacks_ = Persistence::discoverAssetPacks(dataDir_);
+    if (maxTexSize_ > 0 && maxTexSize_ < 5092) {
+        assetPacks_.erase(
+            std::remove_if(assetPacks_.begin(), assetPacks_.end(),
+                           [](const AssetPackInfo& p) { return p.id == "hd_4x"; }),
+            assetPacks_.end());
+    }
     selectedAssetPack_ = -1;
     if (dataDir_.empty() || assetPacks_.empty()) return;
 
@@ -522,6 +668,7 @@ void App::startGame(int index) {
     boardRenderer_.resetIdleGlint();
 
     menuBar_.close();
+    touchMenu_.close();
     setScreen(Screen::Game);
     updateWindowTitle();
 }
@@ -571,6 +718,7 @@ void App::toggleMusic() {
 }
 
 void App::toggleFullscreen() {
+    if (Platform::isAndroid()) return;
     settings_.fullscreen = !effectiveFullscreen();
     cliFullscreen_ = false;
     applySettings();
@@ -986,7 +1134,7 @@ void App::handleBoardClick(float cx, float cy) {
 
     int bx = -1;
     int by = -1;
-    if (!boardRenderer_.cellAt(assets_, cx, cy, bx, by)) {
+    if (!boardRenderer_.cellAt(view_, cx, cy, bx, by)) {
         selectedX_ = selectedY_ = -1;
         return;
     }
@@ -1043,7 +1191,12 @@ void App::update(float dt) {
         }
     }
 
-    const bool paused = menuBar_.isOpen() || !windowFocused_ || windowMinimized_;
+    if (backToastTimer_ > 0.0f) {
+        backToastTimer_ = std::max(0.0f, backToastTimer_ - dt);
+    }
+
+    const bool paused = menuBar_.isOpen() || touchMenu_.isOpen() ||
+                        !windowFocused_ || windowMinimized_;
     if (screen_ == Screen::Game && !paused) {
         if (!game_.gameOver()) {
             game_.tick(dt);
@@ -1077,6 +1230,9 @@ float App::uiScale() const {
     int outH = 0;
     renderOutputSize(outW, outH);
     const float sysScale = (displayScale_ > 0.0f) ? displayScale_ : 1.0f;
+    if (Platform::isTouchUi()) {
+        return std::clamp(sysScale, 1.0f, 4.0f);
+    }
     if (outW <= 0 || outH <= 0) return std::clamp(sysScale, 0.65f, 3.0f);
 
     // Honor the OS/system display scale, with a gentle readability floor
@@ -1094,6 +1250,7 @@ float App::uiScale() const {
 }
 
 int App::ribbonPixels() const {
+    if (Platform::isTouchUi()) return 0;
     return std::max(1, int(std::ceil(float(MENU_BAR_H) * uiScale() - 1e-4f)));
 }
 
@@ -1123,9 +1280,37 @@ int App::logicalHeight() const {
     return std::max(240, int(std::ceil(float(frameHeight()) / us - 1e-4f)));
 }
 
+ViewMetrics App::currentViewMetrics() const {
+    const Insets insets = Platform::isTouchUi() ? Platform::safeInsets(window_) : Insets{};
+    return computeViewMetrics(frameWidth(), frameHeight(), uiScale(),
+                              insets, Platform::isTouchUi());
+}
+
 int App::chooseAutoSet(int availW, int availH, bool useHysteresis) const {
-    const float targetH = std::min(float(availH), float(availW) * (890.0f / 1273.0f));
     const int cur = assets_.layout().sizeSet;
+    if (Platform::isTouchUi()) {
+        const float screenCell = (availH > availW)
+                                     ? (float(availW) * 0.90f / 9.0f)
+                                     : (float(availH) * 0.81f / 9.0f);
+        if (!useHysteresis || cur < 1 || cur > 3) {
+            if (screenCell <= 40.0f) return 1;
+            if (screenCell <= 63.0f) return 2;
+            return 3;
+        }
+        if (cur == 1) {
+            if (screenCell <= 43.0f) return 1;
+            return (screenCell <= 66.0f) ? 2 : 3;
+        }
+        if (cur == 2) {
+            if (screenCell < 38.0f) return 1;
+            if (screenCell > 66.0f) return 3;
+            return 2;
+        }
+        if (screenCell < 38.0f) return 1;
+        if (screenCell < 60.0f) return 2;
+        return 3;
+    }
+    const float targetH = std::min(float(availH), float(availW) * (890.0f / 1273.0f));
     if (!useHysteresis || cur < 1 || cur > 3) {
         if (targetH <= 450.0f) return 1;
         if (targetH <= 700.0f) return 2;
@@ -1160,17 +1345,43 @@ void App::syncAutoGraphicsSet(bool useHysteresis) {
 }
 
 void App::updateFrameMetrics() {
-    const int gw = std::max(1, assets_.layout().backgroundW);
-    const int gh = std::max(1, assets_.layout().backgroundH);
     const int fw = frameWidth();
     const int fh = frameHeight();
     const int ribbonPx = ribbonPixels();
     const int availW = std::max(1, fw);
     const int availH = std::max(1, fh - ribbonPx);
 
+    ViewInputs vin;
+    vin.screenW = float(availW);
+    vin.screenH = float(availH);
+    vin.insets = Platform::isTouchUi() ? Platform::safeInsets(window_) : Insets{};
+    vin.dp = displayScale_;
+    vin.touchUi = Platform::isTouchUi();
+    if (assets_.hasOriginalArt()) {
+        auto sw = [](const Sprite& s, float fb) {
+            return s.valid ? (s.logicalW > 0.0f ? s.logicalW : s.src.w) : fb;
+        };
+        auto sh = [](const Sprite& s, float fb) {
+            return s.valid ? (s.logicalH > 0.0f ? s.logicalH : s.src.h) : fb;
+        };
+        const Sprite sb = assets_.sprite("soundbutton_enabled");
+        const Sprite mb = assets_.sprite("musicbutton_enabled");
+        vin.soundBtnW = sw(sb, 85.0f);
+        vin.soundBtnH = sh(sb, 85.0f);
+        vin.musicBtnW = sw(mb, 85.0f);
+        vin.musicBtnH = sh(mb, 85.0f);
+    } else {
+        vin.soundBtnW = vin.soundBtnH = 36.0f;
+        vin.musicBtnW = vin.musicBtnH = 36.0f;
+    }
+
+    view_ = computeGameView(assets_.layout(), game_.timeBased(), vin);
+    const int gw = std::max(1, view_.canvasW);
+    const int gh = std::max(1, view_.canvasH);
+
     const float fitScale = std::min(float(availW) / float(gw), float(availH) / float(gh));
     float scale = fitScale;
-    if (effectivePreferredSet() != 0) {
+    if (!Platform::isTouchUi() && effectivePreferredSet() != 0) {
         const float maxScale = std::max(1.0f, displayScale_);
         scale = std::min(fitScale, maxScale);
     }
@@ -1181,6 +1392,7 @@ void App::updateFrameMetrics() {
     const float ox = std::floor((float(availW) - drawW) * 0.5f);
     const float oy = float(ribbonPx) + std::floor((float(availH) - drawH) * 0.5f);
     gameCanvasRect_ = SDL_FRect{ox, oy, drawW, drawH};
+    dialogs_.setMetrics(currentViewMetrics());
 }
 
 void App::ensureFrame(int w, int h) {
@@ -1245,8 +1457,8 @@ bool App::toBoardCanvasCoords(float wx, float wy, float& cx, float& cy) const {
     const ViewTransform t = computeViewTransform(outW, outH, fw, fh);
     const float fx = (rx - t.ox) / t.scale;
     const float fy = (ry - t.oy) / t.scale;
-    const int gw = std::max(1, assets_.layout().backgroundW);
-    const int gh = std::max(1, assets_.layout().backgroundH);
+    const int gw = std::max(1, view_.canvasW);
+    const int gh = std::max(1, view_.canvasH);
     if (gameCanvasRect_.w <= 0.0f || gameCanvasRect_.h <= 0.0f) return false;
     cx = (fx - gameCanvasRect_.x) * (float(gw) / gameCanvasRect_.w);
     cy = (fy - gameCanvasRect_.y) * (float(gh) / gameCanvasRect_.h);
@@ -1310,13 +1522,18 @@ void App::renderFrame() {
     const int lw = logicalWidth();
     const int lh = logicalHeight();
 
-    const int gw = std::max(1, assets_.layout().backgroundW);
-    const int gh = std::max(1, assets_.layout().backgroundH);
+    const int gw = std::max(1, view_.canvasW);
+    const int gh = std::max(1, view_.canvasH);
     const float packScale = std::max(1.0f, std::max(assets_.layout().sheetScaleX,
                                                     assets_.layout().sheetScaleY));
     const float desiredScale = std::max(gameCanvasScale_,
                                         assets_.layout().isHdPack() ? packScale : 1.0f);
-    const float renderScale = std::clamp(desiredScale, 1.0f, 4.0f);
+    float renderScale = std::clamp(desiredScale, 1.0f, 4.0f);
+    if (maxTexSize_ > 0) {
+        const float texCap = std::min(float(maxTexSize_) / float(gw),
+                                      float(maxTexSize_) / float(gh));
+        if (texCap >= 1.0f) renderScale = std::min(renderScale, texCap);
+    }
     const int targetW = std::max(gw, int(std::lround(float(gw) * renderScale)));
     const int targetH = std::max(gh, int(std::lround(float(gh) * renderScale)));
     ensureGameFrame(targetW, targetH);
@@ -1348,18 +1565,27 @@ void App::renderFrame() {
     bvs.hasHintOffer = hints_.hasPendingOffer();
     bvs.hintCloudProgress = hints_.cloudPopProgress();
     bvs.hintCloudIdleTime = hints_.cloudIdleTime();
+    bvs.showTouchControls = Platform::isTouchUi();
+    bvs.pressedTouchBtn = pressedTouchBtn_;
 
-    boardRenderer_.render(boardUi_, assets_, game_, bvs, gw, gh);
+    boardRenderer_.render(boardUi_, assets_, game_, bvs, view_);
 
-    ensureFrame(fw, fh);
-
-    SDL_SetRenderTarget(renderer_, frame_);
-    SDL_SetRenderScale(renderer_, 1.0f, 1.0f);
-    SDL_SetRenderDrawColor(renderer_, 7, 11, 20, 255);
-    SDL_RenderClear(renderer_);
+    if (Platform::isAndroid()) {
+        SDL_SetRenderTarget(renderer_, nullptr);
+        SDL_SetRenderScale(renderer_, 1.0f, 1.0f);
+        SDL_SetRenderDrawColor(renderer_, 7, 11, 20, 255);
+        SDL_RenderClear(renderer_);
+    } else {
+        ensureFrame(fw, fh);
+        SDL_SetRenderTarget(renderer_, frame_);
+        SDL_SetRenderScale(renderer_, 1.0f, 1.0f);
+        SDL_SetRenderDrawColor(renderer_, 7, 11, 20, 255);
+        SDL_RenderClear(renderer_);
+    }
 
     if (gameFrame_) {
-        const bool exact1x = (targetW == gw && targetH == gh) &&
+        const bool exact1x = (view_.kind == ViewKind::Baked) &&
+                             (targetW == gw && targetH == gh) &&
                              std::abs(gameCanvasScale_ - 1.0f) < 0.002f &&
                              !assets_.layout().isHdPack();
         SDL_SetTextureScaleMode(gameFrame_, exact1x ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR);
@@ -1369,6 +1595,8 @@ void App::renderFrame() {
     ui_.setTextScale(us);
     SDL_SetRenderScale(renderer_, us, us);
 
+    const ViewMetrics vm = currentViewMetrics();
+    dialogs_.setMetrics(vm);
     if (screen_ != Screen::Game) {
         const DialogViewData dv = makeDialogViewData();
         dialogs_.draw(ui_, assets_, screen_, lw, lh, uiMouseX_, uiMouseY_, dv);
@@ -1380,12 +1608,39 @@ void App::renderFrame() {
         rightStatus = levels_[size_t(selectedLevel_)].name + "  ·  " +
                       std::to_string(game_.score()) + " PTS";
     }
-    menuBar_.draw(ui_, lw, lh, uiMouseX_, uiMouseY_, mcs, rightStatus);
+    if (Platform::isTouchUi()) {
+        if (touchMenu_.isOpen()) {
+            menuBar_.prepareEntries(mcs);
+            const std::string mobStatus = levels_.empty()
+                                              ? std::string()
+                                              : (levels_[size_t(selectedLevel_)].name + "  ·  " +
+                                                 std::to_string(game_.score()) + " pts");
+            touchMenu_.draw(ui_, vm, mcs, menuBar_.entries(), mobStatus);
+        }
+    } else {
+        menuBar_.draw(ui_, lw, lh, uiMouseX_, uiMouseY_, mcs, rightStatus);
+    }
+
+    if (backToastTimer_ > 0.0f) {
+        const std::string msg = "Press Back again to exit";
+        const int fontSz = 13;
+        const float tw = ui_.textWidth(msg, fontSz);
+        const float pw = tw + 28.0f;
+        const float ph = 34.0f;
+        const float px = (float(lw) - pw) * 0.5f;
+        const float py = float(lh) - vm.insets.bottom - ph - 20.0f;
+        const Uint8 a = Uint8(std::clamp(backToastTimer_ * 2.0f, 0.0f, 1.0f) * 235.0f);
+        ui_.drawModernBadge(SDL_FRect{px, py, pw, ph}, msg, fontSz,
+                            SDL_Color{16, 26, 44, a},
+                            SDL_Color{96, 152, 224, a},
+                            SDL_Color{240, 248, 255, a});
+    }
 
     SDL_SetRenderScale(renderer_, 1.0f, 1.0f);
 }
 
 void App::presentFrame() {
+    if (Platform::isAndroid()) return;
     SDL_SetRenderTarget(renderer_, nullptr);
     int outW = 0;
     int outH = 0;
@@ -1434,6 +1689,27 @@ int App::run() {
                 const SDL_Keymod mod = e.key.mod;
                 const bool ctrl = (mod & SDL_KMOD_CTRL) != 0;
                 const bool alt = (mod & SDL_KMOD_ALT) != 0;
+
+                if (key == SDLK_AC_BACK) {
+                    if (touchMenu_.isOpen()) {
+                        touchMenu_.close();
+                    } else if (menuBar_.isOpen()) {
+                        menuBar_.close();
+                    } else if (screen_ != Screen::Game) {
+                        const DialogAction act = dialogs_.handleKey(
+                            screen_, SDLK_ESCAPE, mod, makeDialogViewData());
+                        handleDialogAction(act);
+                    } else if (selectedX_ >= 0) {
+                        selectedX_ = selectedY_ = -1;
+                        dragCandidate_ = false;
+                        deselectOnRelease_ = false;
+                    } else if (backToastTimer_ > 0.0f) {
+                        running_ = false;
+                    } else {
+                        backToastTimer_ = 2.0f;
+                    }
+                    continue;
+                }
 
                 if (screen_ == Screen::NameEntry || screen_ == Screen::Confirm) {
                     if (ctrl && key == SDLK_Q) {
@@ -1501,6 +1777,8 @@ int App::run() {
             } else if (e.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
                 windowFocused_ = false;
                 menuBar_.close();
+                touchMenu_.close();
+                pressedTouchBtn_ = -1;
                 dragCandidate_ = false;
                 dragSourceX_ = dragSourceY_ = -1;
                 deselectOnRelease_ = false;
@@ -1510,16 +1788,23 @@ int App::run() {
                        e.type == SDL_EVENT_WINDOW_HIDDEN) {
                 windowMinimized_ = true;
                 menuBar_.close();
+                touchMenu_.close();
+                pressedTouchBtn_ = -1;
                 dragCandidate_ = false;
                 dragSourceX_ = dragSourceY_ = -1;
                 deselectOnRelease_ = false;
             } else if (e.type == SDL_EVENT_WINDOW_RESTORED ||
                        e.type == SDL_EVENT_WINDOW_EXPOSED) {
                 windowMinimized_ = false;
+            } else if (e.type == SDL_EVENT_RENDER_DEVICE_RESET) {
+                reloadGpuResources();
+            } else if (e.type == SDL_EVENT_RENDER_TARGETS_RESET) {
+                // frame_ and gameFrame_ are re-rendered every frame.
             } else if (e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED ||
                        e.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED ||
                        e.type == SDL_EVENT_DISPLAY_CONTENT_SCALE_CHANGED ||
                        e.type == SDL_EVENT_DISPLAY_USABLE_BOUNDS_CHANGED ||
+                       e.type == SDL_EVENT_WINDOW_SAFE_AREA_CHANGED ||
                        e.type == SDL_EVENT_WINDOW_SHOWN ||
                        e.type == SDL_EVENT_WINDOW_RESIZED ||
                        e.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {
@@ -1530,38 +1815,89 @@ int App::run() {
                 updateFrameMetrics();
                 syncAutoGraphicsSet(true);
             } else if (e.type == SDL_EVENT_MOUSE_MOTION) {
+                const bool isTouch = (e.motion.which == SDL_TOUCH_MOUSEID) || Platform::isTouchUi();
                 float ux = 0.0f;
                 float uy = 0.0f;
                 toUiCoords(e.motion.x, e.motion.y, ux, uy);
-                uiMouseX_ = ux;
-                uiMouseY_ = uy;
-                if (screen_ != Screen::NameEntry && screen_ != Screen::Confirm) {
-                    menuBar_.handleMotion(ui_, logicalWidth(), logicalHeight(),
-                                          ux, uy, makeMenuCheckState());
-                }
-
-                float cx = 0.0f;
-                float cy = 0.0f;
-                if (screen_ == Screen::Game && !menuBar_.isOpen() &&
-                    toBoardCanvasCoords(e.motion.x, e.motion.y, cx, cy)) {
-                    int hx = -1;
-                    int hy = -1;
-                    hasBoardHover_ = boardRenderer_.cellAt(assets_, cx, cy, hx, hy);
-                    boardHoverX_ = hx;
-                    boardHoverY_ = hy;
+                if (isTouch) {
+                    uiMouseX_ = -1000.0f;
+                    uiMouseY_ = -1000.0f;
+                    if (touchMenu_.isOpen()) {
+                        const MenuCheckState mcs = makeMenuCheckState();
+                        menuBar_.prepareEntries(mcs);
+                        touchMenu_.handleMotion(currentViewMetrics(), ux, uy, mcs, menuBar_.entries());
+                        continue;
+                    }
+                    if (screen_ != Screen::Game) {
+                        dialogs_.setMetrics(currentViewMetrics());
+                        dialogs_.handleTouchMotion(screen_, logicalWidth(), logicalHeight(), ux, uy);
+                        continue;
+                    }
+                    if (dragCandidate_ && !dragSlopPassed_) {
+                        const float dx = e.motion.x - dragStartWinX_;
+                        const float dy = e.motion.y - dragStartWinY_;
+                        const float slop = 8.0f * std::max(1.0f, displayScale_ / std::max(0.5f, pixelDensity_));
+                        if (dx * dx + dy * dy >= slop * slop) {
+                            dragSlopPassed_ = true;
+                        }
+                    }
+                    if (screen_ == Screen::Game && dragCandidate_ && dragSlopPassed_) {
+                        float cx = 0.0f;
+                        float cy = 0.0f;
+                        if (toBoardCanvasCoords(e.motion.x, e.motion.y, cx, cy)) {
+                            int hx = -1;
+                            int hy = -1;
+                            hasBoardHover_ = boardRenderer_.cellAt(view_, cx, cy, hx, hy);
+                            boardHoverX_ = hx;
+                            boardHoverY_ = hy;
+                        } else {
+                            hasBoardHover_ = false;
+                            boardHoverX_ = boardHoverY_ = -1;
+                        }
+                    } else {
+                        hasBoardHover_ = false;
+                        boardHoverX_ = boardHoverY_ = -1;
+                    }
                 } else {
-                    hasBoardHover_ = false;
-                    boardHoverX_ = boardHoverY_ = -1;
+                    uiMouseX_ = ux;
+                    uiMouseY_ = uy;
+                    if (screen_ != Screen::NameEntry && screen_ != Screen::Confirm) {
+                        menuBar_.handleMotion(ui_, logicalWidth(), logicalHeight(),
+                                              ux, uy, makeMenuCheckState());
+                    }
+
+                    float cx = 0.0f;
+                    float cy = 0.0f;
+                    if (screen_ == Screen::Game && !menuBar_.isOpen() &&
+                        toBoardCanvasCoords(e.motion.x, e.motion.y, cx, cy)) {
+                        int hx = -1;
+                        int hy = -1;
+                        hasBoardHover_ = boardRenderer_.cellAt(view_, cx, cy, hx, hy);
+                        boardHoverX_ = hx;
+                        boardHoverY_ = hy;
+                    } else {
+                        hasBoardHover_ = false;
+                        boardHoverX_ = boardHoverY_ = -1;
+                    }
                 }
             } else if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
                 if (e.button.button == SDL_BUTTON_LEFT) {
+                    const bool isTouch = (e.button.which == SDL_TOUCH_MOUSEID) || Platform::isTouchUi();
                     float ux = 0.0f;
                     float uy = 0.0f;
                     toUiCoords(e.button.x, e.button.y, ux, uy);
-                    uiMouseX_ = ux;
-                    uiMouseY_ = uy;
+                    uiMouseX_ = isTouch ? -1000.0f : ux;
+                    uiMouseY_ = isTouch ? -1000.0f : uy;
 
-                    if (screen_ != Screen::NameEntry && screen_ != Screen::Confirm) {
+                    if (Platform::isTouchUi() && touchMenu_.isOpen()) {
+                        const MenuCheckState mcs = makeMenuCheckState();
+                        menuBar_.prepareEntries(mcs);
+                        touchMenu_.handleDown(currentViewMetrics(), ux, uy, mcs, menuBar_.entries());
+                        continue;
+                    }
+
+                    if (!Platform::isTouchUi() &&
+                        screen_ != Screen::NameEntry && screen_ != Screen::Confirm) {
                         int activatedId = 0;
                         if (menuBar_.handleClick(ui_, logicalWidth(), logicalHeight(),
                                                  ux, uy, makeMenuCheckState(), activatedId)) {
@@ -1571,10 +1907,19 @@ int App::run() {
                     }
 
                     if (screen_ != Screen::Game) {
-                        const DialogAction act = dialogs_.handleClick(
-                            screen_, logicalWidth(), logicalHeight(),
-                            ux, uy, makeDialogViewData());
-                        handleDialogAction(act);
+                        dialogs_.setMetrics(currentViewMetrics());
+                        if (Platform::isTouchUi()) {
+                            if (screen_ == Screen::NameEntry && window_ &&
+                                pointInRect(ux, uy, dialogs_.nameInputRect(logicalWidth(), logicalHeight()))) {
+                                SDL_StartTextInput(window_);
+                            }
+                            dialogs_.handleTouchDown(screen_, logicalWidth(), logicalHeight(), ux, uy);
+                        } else {
+                            const DialogAction act = dialogs_.handleClick(
+                                screen_, logicalWidth(), logicalHeight(),
+                                ux, uy, makeDialogViewData());
+                            handleDialogAction(act);
+                        }
                         continue;
                     }
 
@@ -1586,18 +1931,26 @@ int App::run() {
                         continue;
                     }
 
-                    if (pointInRect(cx, cy, boardRenderer_.soundButtonRect(assets_))) {
-                        toggleSfx();
-                        continue;
-                    }
-                    if (pointInRect(cx, cy, boardRenderer_.musicButtonRect(assets_))) {
-                        toggleMusic();
-                        continue;
+                    if (Platform::isTouchUi()) {
+                        pressedTouchBtn_ = -1;
+                        if (pointInRect(cx, cy, view_.undoBtn)) { pressedTouchBtn_ = 0; continue; }
+                        if (pointInRect(cx, cy, view_.newBtn)) { pressedTouchBtn_ = 1; continue; }
+                        if (pointInRect(cx, cy, view_.menuBtn)) { pressedTouchBtn_ = 2; continue; }
+                        if (pointInRect(cx, cy, boardRenderer_.soundButtonRect(view_))) { pressedTouchBtn_ = 3; continue; }
+                        if (pointInRect(cx, cy, boardRenderer_.musicButtonRect(view_))) { pressedTouchBtn_ = 4; continue; }
+                    } else {
+                        if (pointInRect(cx, cy, boardRenderer_.soundButtonRect(view_))) {
+                            toggleSfx();
+                            continue;
+                        }
+                        if (pointInRect(cx, cy, boardRenderer_.musicButtonRect(view_))) {
+                            toggleMusic();
+                            continue;
+                        }
                     }
                     if (hints_.hasPendingOffer()) {
                         const SDL_FRect cloudRect = boardRenderer_.hintCloudRect(
-                            assets_, hints_.cloudPopProgress(), hints_.cloudIdleTime(),
-                            assets_.layout().backgroundW, assets_.layout().backgroundH,
+                            assets_, view_, hints_.cloudPopProgress(), hints_.cloudIdleTime(),
                             settings_.reducedMotion);
                         if (pointInRect(cx, cy, cloudRect)) {
                             if (hints_.openOfferedHint()) {
@@ -1612,9 +1965,12 @@ int App::run() {
                     int bx = -1;
                     int by = -1;
                     if (!game_.gameOver() && !game_.isBusy() && !game_.moveAnim().active &&
-                        boardRenderer_.cellAt(assets_, cx, cy, bx, by) &&
+                        boardRenderer_.cellAt(view_, cx, cy, bx, by) &&
                         selectedX_ >= 0 && bx == selectedX_ && by == selectedY_) {
                         dragCandidate_ = true;
+                        dragSlopPassed_ = false;
+                        dragStartWinX_ = e.button.x;
+                        dragStartWinY_ = e.button.y;
                         dragSourceX_ = selectedX_;
                         dragSourceY_ = selectedY_;
                         deselectOnRelease_ = true;
@@ -1623,9 +1979,12 @@ int App::run() {
                         handleBoardClick(cx, cy);
                         if (screen_ == Screen::Game && selectedX_ >= 0 &&
                             !game_.gameOver() && !game_.isBusy() && !game_.moveAnim().active &&
-                            boardRenderer_.cellAt(assets_, cx, cy, bx, by) &&
+                            boardRenderer_.cellAt(view_, cx, cy, bx, by) &&
                             bx == selectedX_ && by == selectedY_) {
                             dragCandidate_ = true;
+                            dragSlopPassed_ = false;
+                            dragStartWinX_ = e.button.x;
+                            dragStartWinY_ = e.button.y;
                             dragSourceX_ = selectedX_;
                             dragSourceY_ = selectedY_;
                         }
@@ -1641,14 +2000,73 @@ int App::run() {
                 }
             } else if (e.type == SDL_EVENT_MOUSE_BUTTON_UP) {
                 if (e.button.button == SDL_BUTTON_LEFT) {
-                    if (!menuBar_.isOpen() && dragCandidate_ && screen_ == Screen::Game &&
+                    const bool isTouch = (e.button.which == SDL_TOUCH_MOUSEID) || Platform::isTouchUi();
+                    if (isTouch) {
+                        hasBoardHover_ = false;
+                        boardHoverX_ = boardHoverY_ = -1;
+                    }
+
+                    if (Platform::isTouchUi() && touchMenu_.isOpen()) {
+                        float ux = 0.0f;
+                        float uy = 0.0f;
+                        toUiCoords(e.button.x, e.button.y, ux, uy);
+                        const MenuCheckState mcs = makeMenuCheckState();
+                        menuBar_.prepareEntries(mcs);
+                        int activatedId = 0;
+                        touchMenu_.handleUp(currentViewMetrics(), ux, uy, mcs,
+                                            menuBar_.entries(), activatedId);
+                        if (activatedId != 0) activateMenu(activatedId);
+                        pressedTouchBtn_ = -1;
+                        dragCandidate_ = false;
+                        dragSlopPassed_ = false;
+                        deselectOnRelease_ = false;
+                        continue;
+                    }
+
+                    if (Platform::isTouchUi() && screen_ != Screen::Game) {
+                        float ux = 0.0f;
+                        float uy = 0.0f;
+                        toUiCoords(e.button.x, e.button.y, ux, uy);
+                        dialogs_.setMetrics(currentViewMetrics());
+                        DialogAction act;
+                        if (dialogs_.handleTouchUp(screen_, logicalWidth(), logicalHeight(),
+                                                   ux, uy, makeDialogViewData(), act)) {
+                            handleDialogAction(act);
+                        }
+                        dragCandidate_ = false;
+                        dragSlopPassed_ = false;
+                        deselectOnRelease_ = false;
+                        continue;
+                    }
+
+                    if (Platform::isTouchUi() && pressedTouchBtn_ >= 0) {
+                        const int btn = pressedTouchBtn_;
+                        pressedTouchBtn_ = -1;
+                        float cx = 0.0f;
+                        float cy = 0.0f;
+                        if (screen_ == Screen::Game && toBoardCanvasCoords(e.button.x, e.button.y, cx, cy)) {
+                            if (btn == 0 && pointInRect(cx, cy, view_.undoBtn)) performUndo();
+                            else if (btn == 1 && pointInRect(cx, cy, view_.newBtn)) startGame(selectedLevel_);
+                            else if (btn == 2 && pointInRect(cx, cy, view_.menuBtn)) touchMenu_.open();
+                            else if (btn == 3 && pointInRect(cx, cy, boardRenderer_.soundButtonRect(view_))) toggleSfx();
+                            else if (btn == 4 && pointInRect(cx, cy, boardRenderer_.musicButtonRect(view_))) toggleMusic();
+                        }
+                        dragCandidate_ = false;
+                        dragSlopPassed_ = false;
+                        deselectOnRelease_ = false;
+                        continue;
+                    }
+
+                    if (!menuBar_.isOpen() && !touchMenu_.isOpen() && dragCandidate_ &&
+                        screen_ == Screen::Game &&
                         !game_.gameOver() && !game_.isBusy() && !game_.moveAnim().active) {
                         float cx = 0.0f;
                         float cy = 0.0f;
                         int bx = -1;
                         int by = -1;
-                        if (toBoardCanvasCoords(e.button.x, e.button.y, cx, cy) &&
-                            boardRenderer_.cellAt(assets_, cx, cy, bx, by)) {
+                        if ((!isTouch || dragSlopPassed_) &&
+                            toBoardCanvasCoords(e.button.x, e.button.y, cx, cy) &&
+                            boardRenderer_.cellAt(view_, cx, cy, bx, by)) {
                             if (bx == dragSourceX_ && by == dragSourceY_) {
                                 if (deselectOnRelease_) {
                                     selectedX_ = selectedY_ = -1;
@@ -1663,9 +2081,12 @@ int App::run() {
                                 audio_.play("error", 0.4f);
                                 hints_.offer(HintId::InvalidMove);
                             }
+                        } else if (isTouch && !dragSlopPassed_ && deselectOnRelease_) {
+                            selectedX_ = selectedY_ = -1;
                         }
                     }
                     dragCandidate_ = false;
+                    dragSlopPassed_ = false;
                     dragSourceX_ = dragSourceY_ = -1;
                     deselectOnRelease_ = false;
                 }
@@ -1746,11 +2167,11 @@ bool App::setupPathDemo() {
     hasBoardHover_ = true;
 
     updateFrameMetrics();
-    const AlsLayout& L = assets_.layout();
-    const int gw = std::max(1, L.backgroundW);
-    const int gh = std::max(1, L.backgroundH);
-    const float cx = float(L.boardX + dst.x * L.cell + L.cell / 2);
-    const float cy = float(L.boardY + dst.y * L.cell + L.cell / 2);
+    const int gw = std::max(1, view_.canvasW);
+    const int gh = std::max(1, view_.canvasH);
+    const SDL_FPoint center = view_.cellCenter(dst.x, dst.y);
+    const float cx = center.x;
+    const float cy = center.y;
     const float us = uiScale();
     const float fx = gameCanvasRect_.x + cx * (gameCanvasRect_.w / float(gw));
     const float fy = gameCanvasRect_.y + cy * (gameCanvasRect_.h / float(gh));
@@ -1783,18 +2204,31 @@ int App::rulesTest() {
         return l;
     };
 
-    // The original RNG is the compiler runtime's 32-bit LCG.  srand() stores
-    // the seed and advances once, so the first rand() after srand(1) is 130.
+    // Upgraded xoshiro256** PRNG + unbiased bounded draws (replacing 32-bit LCG).
     {
-        OriginalRng r;
-        r.srand(1);
-        check(r.state == 0x015A4E36u, "srand advances the LCG once");
-        const uint32_t expected[] = {130, 10982, 1090, 11656, 7117, 17595};
-        bool sequence = true;
-        for (uint32_t value : expected) {
-            if (r.next() != value) sequence = false;
+        GameRng rA;
+        GameRng rB;
+        rA.seed(0);
+        rB.seed(1);
+        check((rA.s[0] | rA.s[1] | rA.s[2] | rA.s[3]) != 0,
+              "xoshiro256** never initializes to all-zero state");
+        GameRng rCopy;
+        rCopy.seed(1);
+        bool seqSame = true;
+        for (int i = 0; i < 200; ++i) {
+            if (rB.next() != rCopy.next()) seqSame = false;
         }
-        check(sequence, "LCG sequence matches the original rand()");
+        bool boundsSame = true;
+        bool inRange = true;
+        for (int i = 0; i < 200; ++i) {
+            const uint64_t ba = rB.bounded(2253);
+            const uint64_t bb = rCopy.bounded(2253);
+            if (ba != bb) boundsSame = false;
+            if (bb >= 2253) inRange = false;
+        }
+        check(seqSame && boundsSame, "xoshiro256** sequence is deterministic for a fixed seed");
+        check(inRange, "GameRng::bounded stays strictly in [0, bound)");
+        check(rA.next() != rB.next(), "distinct seeds diverge immediately");
     }
 
     // A fixed seed must reproduce the whole start position, including the
@@ -2345,7 +2779,7 @@ int App::rulesTest() {
         for (size_t i = 0; same && i < pA.size(); ++i) {
             same = (pA[i].kind == pB[i].kind && pA[i].color == pB[i].color);
         }
-        check(same, "TBallFactory rejection loop preserves deterministic OriginalRng");
+        check(same, "TBallFactory rejection loop preserves deterministic GameRng");
     }
 
     // EndMove comboHist timing, ScorePopup basePoints/combo, ALGAME 5 save/load, undo, and legacy ALGAME 3/4 load.
@@ -2381,16 +2815,16 @@ int App::rulesTest() {
         for (int s = 0; s < 30 && g.isBusy(); ++s) g.updateAnimations(0.1f);
 
         std::ostringstream oss;
-        check(g.saveState(oss), "ALGAME 5 saveState succeeds");
-        const std::string savedV5 = oss.str();
-        check(savedV5.rfind("ALGAME 5\n", 0) == 0, "saveState writes ALGAME 5 header");
+        check(g.saveState(oss), "ALGAME 6 saveState succeeds");
+        const std::string savedV6 = oss.str();
+        check(savedV6.rfind("ALGAME 6\n", 0) == 0, "saveState writes ALGAME 6 header");
 
         Game reloaded;
         reloaded.start(l);
-        std::istringstream iss(savedV5);
-        check(reloaded.loadState(iss), "ALGAME 5 loadState succeeds");
+        std::istringstream iss(savedV6);
+        check(reloaded.loadState(iss), "ALGAME 6 loadState succeeds");
         check(reloaded.combo() == 2 && reloaded.comboHistogram()[2] == 0,
-              "ALGAME 5 preserves active combo streak");
+              "ALGAME 6 preserves active combo streak");
 
         check(reloaded.move(7, 8, 8, 8), "non-clearing move ends combo streak");
         for (int s = 0; s < 30 && reloaded.isBusy(); ++s) reloaded.updateAnimations(0.1f);
@@ -2413,6 +2847,7 @@ int App::rulesTest() {
             out << "board\n";
             for (int i = 0; i < 81; ++i) out << "0 -1 -1 1\n";
             out << "preview 0\nundo 0\nrng 12345\nclock 0 0\n";
+            if (ver >= 5) out << "comboCleared 0\n";
             return out.str();
         };
         Game g3; g3.start(l);
@@ -2423,6 +2858,10 @@ int App::rulesTest() {
         std::istringstream in4(makeLegacyFixture(4));
         check(g4.loadState(in4) && g4.rowLengthHistogram()[5] == 2 && g4.comboHistogram()[2] == 1,
               "legacy ALGAME 4 loads histograms cleanly");
+        Game g5; g5.start(l);
+        std::istringstream in5(makeLegacyFixture(5));
+        check(g5.loadState(in5) && g5.score() == 15 && g5.combo() == 2,
+              "legacy ALGAME 5 loads cleanly");
     }
 
     // CustomLevelConfig DFM bounds & HintManager 15-click DragMove trigger / drag reset.
@@ -2489,7 +2928,7 @@ int App::rulesTest() {
             for (int hi = 0; hi < static_cast<int>(HintId::Count); ++hi) {
                 const HintContent& hc = HintManager::content(static_cast<HintId>(hi));
                 const Texture* tex = assets_.hintImage(hc.imageKey);
-                const Sprite spr = assets_.sprite(hc.imageKey);
+                const Sprite spr = assets_.hintSprite(hc.imageKey);
                 const bool hasVis = (tex && tex->tex && tex->w > 0 && tex->h > 0) ||
                                     (spr.valid && assets_.textureFor(spr));
                 const std::string msg = std::string("hint visual loaded for ") + hc.imageKey;
@@ -2804,6 +3243,137 @@ int App::rulesTest() {
     return failures == 0 ? 0 : 1;
 }
 
+int App::layoutTest() {
+    persistOnExit_ = false;
+    int failures = 0;
+    auto check = [&](bool cond, const char* msg) {
+        if (!cond) {
+            std::fprintf(stderr, "layout FAIL: %s\n", msg);
+            ++failures;
+        }
+    };
+
+    struct DeviceCase {
+        const char* name;
+        float w, h, dp;
+        Insets insets;
+        bool touch;
+    };
+    const DeviceCase cases[] = {
+        {"phone-portrait", 1080.0f, 2400.0f, 2.625f, {0.0f, 96.0f, 0.0f, 63.0f}, true},
+        {"phone-landscape", 2400.0f, 1080.0f, 2.625f, {96.0f, 0.0f, 63.0f, 42.0f}, true},
+        {"small-phone", 720.0f, 1600.0f, 2.0f, {0.0f, 56.0f, 0.0f, 40.0f}, true},
+        {"tablet-landscape", 2560.0f, 1600.0f, 2.0f, {0.0f, 48.0f, 0.0f, 32.0f}, true},
+        {"tablet-portrait", 1600.0f, 2560.0f, 2.0f, {0.0f, 48.0f, 0.0f, 32.0f}, true},
+        {"tablet-4x3", 2048.0f, 1536.0f, 2.0f, {0.0f, 40.0f, 0.0f, 28.0f}, true},
+        {"split-screen", 1080.0f, 1200.0f, 2.625f, {0.0f, 0.0f, 0.0f, 0.0f}, true},
+        {"desktop-baked", 1273.0f, 890.0f, 1.0f, {0.0f, 0.0f, 0.0f, 0.0f}, false},
+    };
+
+    const AlsLayout& L = assets_.layout();
+    auto rectsOverlap = [](const SDL_FRect& a, const SDL_FRect& b) {
+        if (a.w <= 0.0f || a.h <= 0.0f || b.w <= 0.0f || b.h <= 0.0f) return false;
+        return a.x < b.x + b.w - 0.5f && a.x + a.w > b.x + 0.5f &&
+               a.y < b.y + b.h - 0.5f && a.y + a.h > b.y + 0.5f;
+    };
+
+    for (const DeviceCase& dc : cases) {
+        for (int tb = 0; tb < 2; ++tb) {
+            const bool timeBased = (tb == 1);
+            ViewInputs vin;
+            vin.screenW = dc.w;
+            vin.screenH = dc.h;
+            vin.dp = dc.dp;
+            vin.insets = dc.insets;
+            vin.touchUi = dc.touch;
+            const GameView v = computeGameView(L, timeBased, vin);
+
+            char label[128];
+            std::snprintf(label, sizeof(label), "%s(%s)", dc.name, timeBased ? "timed" : "untimed");
+
+            // 1. All 81 board cells round-trip through cellAt.
+            bool cellsOk = true;
+            for (int y = 0; y < Game::N && cellsOk; ++y) {
+                for (int x = 0; x < Game::N; ++x) {
+                    const SDL_FPoint c = v.cellCenter(x, y);
+                    int gx = -1, gy = -1;
+                    if (!v.cellAt(c.x, c.y, gx, gy) || gx != x || gy != y) {
+                        cellsOk = false;
+                        break;
+                    }
+                }
+            }
+            check(cellsOk, (std::string(label) + ": all 81 cells round-trip").c_str());
+
+            if (!dc.touch) {
+                check(v.kind == ViewKind::Baked, (std::string(label) + ": Baked kind").c_str());
+                check(v.canvasW == L.backgroundW && v.canvasH == L.backgroundH,
+                      (std::string(label) + ": Baked canvas matches AlsLayout").c_str());
+                check(int(v.boardRect.x) == L.boardX && int(v.boardRect.y) == L.boardY,
+                      (std::string(label) + ": Baked board matches AlsLayout").c_str());
+                continue;
+            }
+
+            const float scale = std::min(dc.w / float(v.canvasW), dc.h / float(v.canvasH));
+            const float scrAsp = dc.w / dc.h;
+            const float canAsp = float(v.canvasW) / float(v.canvasH);
+            check(std::abs(canAsp - scrAsp) / scrAsp <= 0.015f,
+                  (std::string(label) + ": canvas aspect matches screen aspect").c_str());
+
+            const float safeMinX = dc.insets.left / scale - 0.5f;
+            const float safeMinY = dc.insets.top / scale - 0.5f;
+            const float safeMaxX = float(v.canvasW) - dc.insets.right / scale + 0.5f;
+            const float safeMaxY = float(v.canvasH) - dc.insets.bottom / scale + 0.5f;
+
+            auto checkSafe = [&](const SDL_FRect& r, const char* what) {
+                if (r.w <= 0.0f || r.h <= 0.0f) return;
+                const bool ok = r.x >= safeMinX && r.y >= safeMinY &&
+                                r.x + r.w <= safeMaxX && r.y + r.h <= safeMaxY;
+                check(ok, (std::string(label) + ": " + what + " inside safe area").c_str());
+            };
+            auto checkTouchSize = [&](const SDL_FRect& r, const char* what) {
+                const float dpW = r.w * scale / dc.dp;
+                const float dpH = r.h * scale / dc.dp;
+                check(dpW >= 47.5f && dpH >= 47.5f,
+                      (std::string(label) + ": " + what + " >= 48dp").c_str());
+            };
+
+            checkSafe(v.bezelDst, "bezel");
+            checkSafe(v.boardRect, "board");
+            checkSafe(v.scorePlate, "scorePlate");
+            if (timeBased) checkSafe(v.timePlate, "timePlate");
+            checkSafe(v.previewPlate, "previewPlate");
+            checkSafe(v.soundBtn, "soundBtn");
+            checkSafe(v.musicBtn, "musicBtn");
+            checkSafe(v.undoBtn, "undoBtn");
+            checkSafe(v.newBtn, "newBtn");
+            checkSafe(v.menuBtn, "menuBtn");
+
+            checkTouchSize(v.soundBtn, "soundBtn");
+            checkTouchSize(v.musicBtn, "musicBtn");
+            checkTouchSize(v.undoBtn, "undoBtn");
+            checkTouchSize(v.newBtn, "newBtn");
+            checkTouchSize(v.menuBtn, "menuBtn");
+
+            const SDL_FRect rects[] = {
+                v.bezelDst, v.scorePlate,
+                timeBased ? v.timePlate : SDL_FRect{0, 0, 0, 0},
+                v.previewPlate, v.soundBtn, v.musicBtn, v.undoBtn, v.newBtn, v.menuBtn
+            };
+            bool noOverlap = true;
+            for (size_t i = 0; i < sizeof(rects) / sizeof(rects[0]); ++i) {
+                for (size_t j = i + 1; j < sizeof(rects) / sizeof(rects[0]); ++j) {
+                    if (rectsOverlap(rects[i], rects[j])) noOverlap = false;
+                }
+            }
+            check(noOverlap, (std::string(label) + ": no HUD/button overlaps").c_str());
+        }
+    }
+
+    if (failures == 0) std::printf("layout-test OK\n");
+    return failures == 0 ? 0 : 1;
+}
+
 int App::selfTest() {
     persistOnExit_ = false;
     int failures = 0;
@@ -3085,7 +3655,11 @@ int App::screenshot(const std::string& path, int mode, uint32_t seed, int moves,
         pendingMenuAction_ = 0;
     }
     if (!pendingMenuPath_.empty()) {
-        menuBar_.setMenuPath(pendingMenuPath_);
+        if (Platform::isTouchUi()) {
+            touchMenu_.open();
+        } else {
+            menuBar_.setMenuPath(pendingMenuPath_);
+        }
     }
 
     renderFrame();

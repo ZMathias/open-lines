@@ -7,6 +7,7 @@
 #include "level.h"
 #include "ui_draw.h"
 #include "ui_types.h"
+#include "view_metrics.h"
 
 #include <map>
 #include <string>
@@ -102,6 +103,19 @@ public:
     /// Initializes the NameEntry input buffer with a starting player name.
     void beginNameEntry(const std::string& initialName);
 
+    /// Updates layout metrics (dp, safe insets, narrow/touch mode) before draw/input.
+    void setMetrics(const ViewMetrics& metrics);
+    void resetScroll();
+
+    /// Touch scroll/tap wrapper around handleClick for scrollable narrow dialogs.
+    bool handleTouchDown(Screen screen, int viewW, int viewH, float mx, float my);
+    bool handleTouchMotion(Screen screen, int viewW, int viewH, float mx, float my);
+    bool handleTouchUp(Screen screen, int viewW, int viewH, float mx, float my,
+                       const DialogViewData& data, DialogAction& outAction);
+
+    /// Returns the NameEntry text input box in logical viewport coordinates.
+    SDL_FRect nameInputRect(int viewW, int viewH) const;
+
     /// Renders the modal dialog for the given screen into the logical viewport.
     void draw(UiDraw& ui, const Assets& assets, Screen screen,
               int viewW, int viewH, float mouseX, float mouseY,
@@ -128,4 +142,10 @@ private:
     std::string confirmTitle_;
     std::string confirmMessage_;
     std::string nameInput_;
+
+    ViewMetrics metrics_{};
+    float scrollY_ = 0.0f;
+    bool touchDragging_ = false;
+    float touchLastY_ = 0.0f;
+    float touchMoved_ = 0.0f;
 };

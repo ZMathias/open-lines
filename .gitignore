@@ -3,6 +3,7 @@ build/
 build-*/
 dist/
 out/
+vcpkg_installed/
 *.o
 *.d
 *.gch
@@ -12,7 +13,16 @@ out/
 *.dll
 *.so
 *.dylib
+*.apk
 arcade-lines
+
+# Android generated/staged files
+android/.gradle/
+android/.cxx/
+android/**/.cxx/
+android/**/build/
+android/app/src/main/assets/
+android/local.properties
 
 # Screenshots / temporary output
 *.bmp

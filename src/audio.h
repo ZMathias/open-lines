@@ -16,6 +16,7 @@ public:
 
     bool init(const Assets& assets);
     void shutdown();
+    void setPaused(bool paused);
 
     void play(const std::string& name, float volume = 1.0f);
     void setMusicVolume(float v) { musicVolume_.store(v); }

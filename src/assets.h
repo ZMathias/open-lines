@@ -107,6 +107,11 @@ struct AlsLayout {
     float fontScaleX = 1.0f;
     float fontScaleY = 1.0f;
 
+    SDL_Color bgTL{175, 185, 198, 255};
+    SDL_Color bgTR{108, 138, 174, 255};
+    SDL_Color bgBL{112, 132, 155, 255};
+    SDL_Color bgBR{55, 77, 101, 255};
+
     bool isHdPack() const { return sheetScaleX > 1.15f || sheetScaleY > 1.15f; }
 
     std::map<std::string, Sprite> sprites;
@@ -151,6 +156,8 @@ public:
     const Texture& particleTexture() const { return particle_; }
     const Texture& cloudTexture() const { return cloud_; }
     const Texture* hintImage(const std::string& key) const;
+    // Resolve a fallback .als sprite for a hint key when no hints/<key>.* image exists.
+    Sprite hintSprite(const std::string& key) const;
     const Texture& tutorialPage(int index) const;
     const Texture& personalArt(int index) const;
 

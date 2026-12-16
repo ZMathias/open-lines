@@ -92,11 +92,11 @@ state = state * 0x015A4E35 + 1      (mod 2^32)
 rand() = (state >> 16) & 0x7FFF
 ```
 
-`srand` (`FUN_0060d7b8`) stores the seed and advances once. The port now uses
-the same generator and seed semantics (`OriginalRng` in `src/game.h`), and the
-save file stores the 32-bit state so a resumed game continues the sequence.
-The initial seed still comes from the clock, matching the original; a fixed
-`setSeed` reproduces a whole game.
+`srand` (`FUN_0060d7b8`) stores the seed and advances once. The port upgrades this
+primitive to 64-bit `xoshiro256**` (`GameRng` in `src/game.h`) with unbiased
+bounded draws to eliminate 32-bit LCG lattice correlation and modulo bias, while
+saving all 256 bits of RNG state (`ALGAME 6`, with legacy `ALGAME 3`–`5` fallback)
+and seeding once from OS entropy at process start (`--seed` remains deterministic).
 
 ## Medium priority
 

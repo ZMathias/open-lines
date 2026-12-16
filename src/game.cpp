@@ -1,6 +1,7 @@
 #include "game.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <istream>
@@ -14,6 +15,26 @@ constexpr int kPreviewSize = 9;   // MAX_NEXTBALLS
 
 void writePiece(std::ostream& out, const Piece& p) {
     out << int(p.kind) << ' ' << p.color << ' ' << p.color2 << ' ' << p.mult << '\n';
+}
+
+void writeRng(std::ostream& out, const GameRng& rng) {
+    out << "rng " << rng.s[0] << ' ' << rng.s[1] << ' ' << rng.s[2] << ' ' << rng.s[3] << '\n';
+}
+
+bool readRng(std::istream& in, int version, GameRng& rng) {
+    std::string label;
+    if (!(in >> label) || label != "rng") return false;
+    if (version >= 6) {
+        std::array<uint64_t, 4> state{};
+        if (!(in >> state[0] >> state[1] >> state[2] >> state[3])) return false;
+        if ((state[0] | state[1] | state[2] | state[3]) == 0) return false;
+        rng.seedState(state);
+        return true;
+    }
+    uint64_t legacyState = 0;
+    if (!(in >> legacyState)) return false;
+    rng.seed(legacyState ? legacyState : 1);
+    return true;
 }
 
 bool readPiece(std::istream& in, Piece& p) {
@@ -60,15 +81,27 @@ bool readBoard(std::istream& in, Piece (&board)[Game::N][Game::N]) {
 } // namespace
 
 Game::Game() {
-    std::random_device rd;
-    seed_ = rd();
-    rng_.srand(seed_);
+    seedRandom();
     for (auto& row : board_) for (auto& p : row) p = Piece{};
+}
+
+void Game::seedRandom() {
+    std::random_device rd;
+    const uint64_t tSteady = uint64_t(std::chrono::steady_clock::now().time_since_epoch().count());
+    const uint64_t tSystem = uint64_t(std::chrono::system_clock::now().time_since_epoch().count());
+    std::array<uint64_t, 4> raw{};
+    for (size_t i = 0; i < raw.size(); ++i) {
+        uint64_t w = (uint64_t(rd()) << 32) | uint64_t(rd());
+        w ^= GameRng::splitMix64(w) ^ tSteady ^ (tSystem + i * 0x9E3779B97F4A7C15ull);
+        raw[i] = w;
+    }
+    rng_.seedState(raw);
+    seed_ = uint32_t(raw[0] != 0 ? raw[0] : 1);
 }
 
 void Game::setSeed(uint32_t seed) {
     seed_ = seed;
-    rng_.srand(seed_);
+    rng_.seed(seed_);
 }
 
 void Game::debugClearBoard() {
@@ -247,12 +280,12 @@ Piece Game::spawnPiece() {
     }
 
     // Original: TBallFactory::CreateNewBall (0x004be7c0) board-cap rejection.
-    // Rejected candidates consume OriginalRng draws before rolling again.
+    // Rejected candidates consume GameRng draws before rolling again.
     Piece chosen = table.front().p;
     int attempts = 0;
     bool capped = false;
     do {
-        int64_t roll = int64_t(rng_.next() % uint32_t(total)) + 1;
+        int64_t roll = int64_t(rng_.bounded(uint64_t(total))) + 1;
         chosen = table.front().p;
         for (const auto& e : table) {
             roll -= int64_t(e.weight);
@@ -291,10 +324,10 @@ int Game::countOnBoard(const Piece& p) const {
 }
 
 // Original: TBallList::GetRandomFreeHandle(250, 2000) (0x004e17d4).
-// Draws rng % 1749 per generated ball into [250, 1998], retrying active collisions.
+// Draws uniformly per generated ball into [250, 1998], retrying active collisions.
 int Game::allocateRandomHandle() {
     for (int attempt = 0; attempt < 256; ++attempt) {
-        const int candidate = 250 + int(rng_.next() % 1749u);
+        const int candidate = 250 + int(rng_.bounded(1749));
         bool used = false;
         for (int y = 0; y < N && !used; ++y) {
             for (int x = 0; x < N; ++x) {
@@ -342,7 +375,7 @@ void Game::placeOnRandomEmpty(const Piece& p) {
         for (int x = 0; x < N; ++x)
             if (board_[y][x].empty()) free.push_back({x, y});
     if (free.empty()) return;
-    const Cell c = free[rng_.next() % free.size()];
+    const Cell c = free[size_t(rng_.bounded(uint64_t(free.size())))];
     board_[c.y][c.x] = p;
     spawnAnims_.push_back({c.x, c.y, 0});
 }
@@ -366,7 +399,7 @@ void Game::spawnFromQueue() {
             for (int x = 0; x < N; ++x)
                 if (board_[y][x].empty()) free.push_back({x, y});
         if (free.empty()) break;
-        const Cell c = free[rng_.next() % free.size()];
+        const Cell c = free[size_t(rng_.bounded(uint64_t(free.size())))];
         Piece p = preview_.back();
         preview_.pop_back();
         board_[c.y][c.x] = p;
@@ -609,10 +642,10 @@ int Game::getMostFrequentColor(const std::vector<Cell>& cells) const {
 }
 
 int Game::randomBallColor() {
-    // TFivepLevel::RandomBallColor: random() % (regularColors - 1).
+    // TFivepLevel::RandomBallColor: uniform across (regularColors - 1).
     const int n = std::max(1, level_.regularColors);
     if (n <= 1) return 0;
-    return int(rng_.next() % uint32_t(n - 1));
+    return int(rng_.bounded(uint64_t(n - 1)));
 }
 
 void Game::paintBucketSetState(const Cell& b) {
@@ -1196,7 +1229,7 @@ std::vector<PieceKind> Game::drainQueuedSpecials() {
 
 bool Game::saveState(std::ostream& out) const {
     if (isBusy() || moveAnim_.active) return false;
-    out << "ALGAME 5\n";
+    out << "ALGAME 6\n";
     out << score_ << ' ' << combo_ << ' ' << moves_ << ' ' << timeLeft_ << ' '
         << undoLeft_ << ' ' << (gameOver_ ? 1 : 0) << ' '
         << currentNewBalls_ << ' ' << nextNewBalls_ << ' '
@@ -1231,11 +1264,11 @@ bool Game::saveState(std::ostream& out) const {
         out << '\n';
         out << "preview " << u.preview.size() << '\n';
         for (const Piece& p : u.preview) writePiece(out, p);
-        out << "rng " << u.rng.state << '\n';
+        writeRng(out, u.rng);
         out << "clock " << u.timeAccum << ' ' << (u.gameOver ? 1 : 0) << '\n';
         out << "comboCleared " << (u.comboClearedThisMove ? 1 : 0) << '\n';
     }
-    out << "rng " << rng_.state << '\n';
+    writeRng(out, rng_);
     out << "clock " << timeAccum_ << ' ' << (gameOver_ ? 1 : 0) << '\n';
     out << "comboCleared " << (comboClearedThisMove_ ? 1 : 0) << '\n';
     return bool(out);
@@ -1246,7 +1279,7 @@ bool Game::loadState(std::istream& in) {
     std::string magic;
     int version = 0;
     if (!(in >> magic >> version) || magic != "ALGAME" ||
-        (version != 3 && version != 4 && version != 5)) {
+        (version != 3 && version != 4 && version != 5 && version != 6)) {
         return false;
     }
 
@@ -1348,7 +1381,7 @@ bool Game::loadState(std::istream& in) {
             if (!readPiece(in, p)) return false;
             u.preview.push_back(p);
         }
-        if (!(in >> label) || label != "rng" || !(in >> u.rng.state)) return false;
+        if (!readRng(in, version, u.rng)) return false;
         int undoGameOver = 0;
         if (!(in >> label >> u.timeAccum >> undoGameOver) || label != "clock" ||
             !std::isfinite(u.timeAccum)) {
@@ -1366,7 +1399,7 @@ bool Game::loadState(std::istream& in) {
         tmp.undoStack_.push_back(std::move(u));
     }
 
-    if (!(in >> label) || label != "rng" || !(in >> tmp.rng_.state)) return false;
+    if (!readRng(in, version, tmp.rng_)) return false;
     int topGameOver = 0;
     if (!(in >> label >> tmp.timeAccum_ >> topGameOver) || label != "clock" ||
         !std::isfinite(tmp.timeAccum_)) {

@@ -1,8 +1,12 @@
 #include "app.h"
+#include "platform.h"
 
 #include <SDL3/SDL_main.h>
 
+#include <algorithm>
+#include <cctype>
 #include <cstdio>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -18,6 +22,8 @@ void printUsage(const char* argv0) {
         "  --size <0-3>        Graphics size override (0=auto, 1=Set1, 2=Set2, 3=Set3)\n"
         "  --window <WxH>      Override initial window size (e.g. 1920x1080)\n"
         "  --scale <f>         Override UI/system display scale factor\n"
+        "  --form-factor <m>   Force layout form factor: desktop, phone, or tablet\n"
+        "  --insets <l,t,r,b>  Simulate safe-area insets in pixels\n"
         "  --seed <n>          Deterministic RNG seed\n"
         "  --fullscreen        Start in fullscreen\n"
         "  --mute              Start muted\n"
@@ -30,8 +36,9 @@ void printUsage(const char* argv0) {
         "  --move-demo         With --screenshot: move along a route and capture mid-animation\n"
         "  --menu-path <i,j>   With --screenshot: open a menu path (top,child,...)\n"
         "  --menu-action <id>  With --screenshot: invoke a menu action id\n"
-        "  --selftest          Run headless game-logic checks and exit\n"
+    "  --selftest          Run headless game-logic checks and exit\n"
         "  --rules-test        Run deterministic scoring/special-piece tests and exit\n"
+        "  --layout-test       Run responsive phone/tablet layout geometry tests and exit\n"
         "  --help              Show this help\n",
         argv0);
 }
@@ -47,12 +54,15 @@ int main(int argc, char** argv) {
     int cliWinW = 0;
     int cliWinH = 0;
     float cliScale = 0.0f;
+    std::optional<FormFactor> cliFormFactor;
+    std::optional<Insets> cliInsets;
     int moves = 0;
     uint32_t seed = 0;
     bool fullscreen = false;
     bool mute = false;
     bool selfTest = false;
     bool rulesTest = false;
+    bool layoutTest = false;
     bool pathDemo = false;
     bool moveDemo = false;
     std::vector<int> menuPath;
@@ -95,6 +105,27 @@ int main(int argc, char** argv) {
                 const float s = std::stof(v);
                 if (s > 0.0f) cliScale = s;
             } catch (...) {}
+        } else if (a == "--form-factor") {
+            std::string v;
+            next(v);
+            for (char& c : v) c = char(std::tolower(static_cast<unsigned char>(c)));
+            if (v == "desktop") cliFormFactor = FormFactor::Desktop;
+            else if (v == "phone") cliFormFactor = FormFactor::Phone;
+            else if (v == "tablet") cliFormFactor = FormFactor::Tablet;
+        } else if (a == "--insets") {
+            std::string v;
+            next(v);
+            float vals[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+            std::stringstream ss(v);
+            std::string part;
+            int idx = 0;
+            while (idx < 4 && std::getline(ss, part, ',')) {
+                try { vals[idx] = std::max(0.0f, std::stof(part)); } catch (...) {}
+                ++idx;
+            }
+            if (idx == 4) {
+                cliInsets = Insets{vals[0], vals[1], vals[2], vals[3]};
+            }
         } else if (a == "--moves") {
             std::string v;
             next(v);
@@ -107,6 +138,7 @@ int main(int argc, char** argv) {
         else if (a == "--mute") mute = true;
         else if (a == "--selftest") selfTest = true;
         else if (a == "--rules-test") rulesTest = true;
+        else if (a == "--layout-test") layoutTest = true;
         else if (a == "--path-demo") pathDemo = true;
         else if (a == "--move-demo") moveDemo = true;
         else if (a == "--menu-path") {
@@ -127,7 +159,10 @@ int main(int argc, char** argv) {
         }
     }
 
-    const bool ephemeral = selfTest || rulesTest || !screenshotPath.empty();
+    Platform::setFormFactorOverride(cliFormFactor);
+    Platform::setSimulatedInsets(cliInsets);
+
+    const bool ephemeral = selfTest || rulesTest || layoutTest || !screenshotPath.empty();
     App app;
     if (cliWinW > 0 && cliWinH > 0) app.setCliWindowSize(cliWinW, cliWinH);
     if (cliScale > 0.0f) app.setCliScale(cliScale);
@@ -137,10 +172,11 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    if (selfTest || rulesTest) {
+    if (selfTest || rulesTest || layoutTest) {
         int rc = 0;
         if (selfTest) rc |= app.selfTest();
         if (rulesTest) rc |= app.rulesTest();
+        if (layoutTest) rc |= app.layoutTest();
         app.shutdown();
         return rc;
     }

@@ -114,19 +114,42 @@ std::string formatDouble1(double v) {
     return buf;
 }
 
-SDL_FRect makeCardRect(float desiredW, float desiredH, int viewW, int viewH) {
-    const float topMargin = float(MENU_BAR_H) + 8.0f;
-    const float bottomMargin = 8.0f;
-    const float maxW = std::max(260.0f, float(viewW) - 24.0f);
+ViewMetrics g_vm{};
+float g_scrollY = 0.0f;
+
+float dialogBtnH(bool compact, float desktopH, float touchH = 48.0f) {
+    return g_vm.touch ? std::max(desktopH, touchH) : desktopH;
+    (void)compact;
+}
+
+SDL_FRect makeCardRect(float desiredW, float desiredH, int viewW, int viewH,
+                       bool fullNarrow = false, bool topAligned = false) {
+    if (!g_vm.touch) {
+        const float topMargin = float(MENU_BAR_H) + 8.0f;
+        const float bottomMargin = 8.0f;
+        const float maxW = std::max(260.0f, float(viewW) - 24.0f);
+        const float availH = std::max(200.0f, float(viewH) - topMargin - bottomMargin);
+        const float w = std::min(desiredW, maxW);
+        const float h = std::min(desiredH, availH);
+        return SDL_FRect{
+            std::floor((float(viewW) - w) * 0.5f),
+            std::floor(topMargin + (availH - h) * 0.5f),
+            w,
+            h
+        };
+    }
+    const float leftMargin = g_vm.insets.left + 8.0f;
+    const float rightMargin = g_vm.insets.right + 8.0f;
+    const float topMargin = g_vm.insets.top + 8.0f;
+    const float bottomMargin = g_vm.insets.bottom + 8.0f;
+    const float maxW = std::max(260.0f, float(viewW) - leftMargin - rightMargin);
     const float availH = std::max(200.0f, float(viewH) - topMargin - bottomMargin);
-    const float w = std::min(desiredW, maxW);
-    const float h = std::min(desiredH, availH);
-    return SDL_FRect{
-        std::floor((float(viewW) - w) * 0.5f),
-        std::floor(topMargin + (availH - h) * 0.5f),
-        w,
-        h
-    };
+    const float w = g_vm.narrow ? maxW : std::min(desiredW, maxW);
+    const float h = (g_vm.narrow && fullNarrow) ? availH : std::min(desiredH, availH);
+    const float x = std::floor(leftMargin + (maxW - w) * 0.5f);
+    const float y = topAligned ? std::floor(topMargin + 4.0f)
+                               : std::floor(topMargin + (availH - h) * 0.5f);
+    return SDL_FRect{x, y, w, h};
 }
 
 void drawSubPanel(UiDraw& ui, const SDL_FRect& r,
@@ -357,6 +380,7 @@ struct StatisticsLayout {
     float pad = 16.0f;
     float headerH = 46.0f;
     bool compact = false;
+    bool narrow = false;
     SDL_FRect thisGamePill{};
     SDL_FRect allTimePill{};
     SDL_FRect tabs[3]{};
@@ -367,19 +391,29 @@ struct StatisticsLayout {
 
 StatisticsLayout makeStatisticsLayout(int viewW, int viewH) {
     StatisticsLayout l;
-    l.panel = makeCardRect(860.0f, 600.0f, viewW, viewH);
+    l.panel = makeCardRect(860.0f, 600.0f, viewW, viewH, true);
+    l.narrow = g_vm.narrow;
     l.compact = (l.panel.w < 640.0f || l.panel.h < 480.0f);
     l.pad = l.compact ? 12.0f : 20.0f;
-    l.headerH = l.compact ? 42.0f : 52.0f;
+    l.headerH = l.narrow ? 48.0f : (l.compact ? 42.0f : 52.0f);
 
-    const float pillW = l.compact ? 84.0f : 104.0f;
-    const float pillH = l.compact ? 24.0f : 28.0f;
-    const float pillY = l.panel.y + (l.headerH - pillH) * 0.5f;
-    l.allTimePill = SDL_FRect{l.panel.x + l.panel.w - l.pad - pillW, pillY, pillW, pillH};
-    l.thisGamePill = SDL_FRect{l.allTimePill.x - 6.0f - pillW, pillY, pillW, pillH};
+    float tabY = l.panel.y + l.headerH + (l.compact ? 6.0f : 10.0f);
+    if (l.narrow) {
+        const float pillH = 38.0f;
+        const float pillW = (l.panel.w - l.pad * 2.0f - 8.0f) * 0.5f;
+        const float pillY = l.panel.y + l.headerH + 8.0f;
+        l.thisGamePill = SDL_FRect{l.panel.x + l.pad, pillY, pillW, pillH};
+        l.allTimePill = SDL_FRect{l.thisGamePill.x + pillW + 8.0f, pillY, pillW, pillH};
+        tabY = pillY + pillH + 8.0f;
+    } else {
+        const float pillW = l.compact ? 84.0f : 104.0f;
+        const float pillH = g_vm.touch ? 38.0f : (l.compact ? 24.0f : 28.0f);
+        const float pillY = l.panel.y + (l.headerH - pillH) * 0.5f;
+        l.allTimePill = SDL_FRect{l.panel.x + l.panel.w - l.pad - pillW, pillY, pillW, pillH};
+        l.thisGamePill = SDL_FRect{l.allTimePill.x - 6.0f - pillW, pillY, pillW, pillH};
+    }
 
-    const float tabY = l.panel.y + l.headerH + (l.compact ? 6.0f : 10.0f);
-    const float tabH = l.compact ? 28.0f : 34.0f;
+    const float tabH = g_vm.touch ? 42.0f : (l.compact ? 28.0f : 34.0f);
     const float tabGap = 6.0f;
     const float tabW = (l.panel.w - l.pad * 2.0f - tabGap * 2.0f) / 3.0f;
     for (int i = 0; i < 3; ++i) {
@@ -387,12 +421,12 @@ StatisticsLayout makeStatisticsLayout(int viewW, int viewH) {
                               tabY, tabW, tabH};
     }
 
-    const float btnH = l.compact ? 30.0f : 36.0f;
+    const float btnH = dialogBtnH(l.compact, l.compact ? 30.0f : 36.0f);
     const float footerY = l.panel.y + l.panel.h - l.pad - btnH;
     l.resetBtn = SDL_FRect{l.panel.x + l.pad, footerY,
-                           l.compact ? 132.0f : 162.0f, btnH};
-    l.closeBtn = SDL_FRect{l.panel.x + l.panel.w - l.pad - (l.compact ? 94.0f : 114.0f),
-                           footerY, l.compact ? 94.0f : 114.0f, btnH};
+                           l.compact ? 142.0f : 162.0f, btnH};
+    l.closeBtn = SDL_FRect{l.panel.x + l.panel.w - l.pad - (l.compact ? 104.0f : 114.0f),
+                           footerY, l.compact ? 104.0f : 114.0f, btnH};
 
     const float contentY = tabY + tabH + (l.compact ? 8.0f : 10.0f);
     l.content = SDL_FRect{l.panel.x + l.pad, contentY,
@@ -406,6 +440,7 @@ struct HighscoresLayout {
     float pad = 16.0f;
     float headerH = 44.0f;
     bool compact = false;
+    bool narrow = false;
     SDL_FRect allTimePill{};
     SDL_FRect thisMonthPill{};
     SDL_FRect modePills[8]{};
@@ -419,20 +454,30 @@ struct HighscoresLayout {
 
 HighscoresLayout makeHighscoresLayout(int viewW, int viewH, bool hasNotice) {
     HighscoresLayout l;
-    l.panel = makeCardRect(840.0f, 620.0f, viewW, viewH);
+    l.panel = makeCardRect(840.0f, 620.0f, viewW, viewH, true);
+    l.narrow = g_vm.narrow;
     l.compact = (l.panel.w < 640.0f || l.panel.h < 480.0f);
     l.pad = l.compact ? 12.0f : 20.0f;
-    l.headerH = l.compact ? 38.0f : 48.0f;
+    l.headerH = l.narrow ? 48.0f : (l.compact ? 38.0f : 48.0f);
     l.hasNotice = hasNotice;
 
-    const float pillW = l.compact ? 84.0f : 104.0f;
-    const float pillH = l.compact ? 24.0f : 28.0f;
-    const float pillY = l.panel.y + (l.headerH - pillH) * 0.5f;
-    l.thisMonthPill = SDL_FRect{l.panel.x + l.panel.w - l.pad - pillW, pillY, pillW, pillH};
-    l.allTimePill = SDL_FRect{l.thisMonthPill.x - 6.0f - pillW, pillY, pillW, pillH};
+    float filterY = l.panel.y + l.headerH + (l.compact ? 6.0f : 10.0f);
+    if (l.narrow) {
+        const float pillH = 38.0f;
+        const float pillW = (l.panel.w - l.pad * 2.0f - 8.0f) * 0.5f;
+        const float pillY = l.panel.y + l.headerH + 8.0f;
+        l.allTimePill = SDL_FRect{l.panel.x + l.pad, pillY, pillW, pillH};
+        l.thisMonthPill = SDL_FRect{l.allTimePill.x + pillW + 8.0f, pillY, pillW, pillH};
+        filterY = pillY + pillH + 8.0f;
+    } else {
+        const float pillW = l.compact ? 84.0f : 104.0f;
+        const float pillH = g_vm.touch ? 38.0f : (l.compact ? 24.0f : 28.0f);
+        const float pillY = l.panel.y + (l.headerH - pillH) * 0.5f;
+        l.thisMonthPill = SDL_FRect{l.panel.x + l.panel.w - l.pad - pillW, pillY, pillW, pillH};
+        l.allTimePill = SDL_FRect{l.thisMonthPill.x - 6.0f - pillW, pillY, pillW, pillH};
+    }
 
-    const float filterY = l.panel.y + l.headerH + (l.compact ? 6.0f : 10.0f);
-    const float mpH = l.compact ? 22.0f : 28.0f;
+    const float mpH = g_vm.touch ? 36.0f : (l.compact ? 22.0f : 28.0f);
     const float mpGapX = 6.0f;
     const float mpGapY = l.compact ? 4.0f : 6.0f;
     const float mpW = (l.panel.w - l.pad * 2.0f - mpGapX * 3.0f) / 4.0f;
@@ -450,17 +495,17 @@ HighscoresLayout makeHighscoresLayout(int viewW, int viewH, bool hasNotice) {
 
     float curY = filterY + 2.0f * mpH + mpGapY + (l.compact ? 6.0f : 8.0f);
     if (hasNotice) {
-        const float noticeH = l.compact ? 22.0f : 28.0f;
+        const float noticeH = l.compact ? 24.0f : 28.0f;
         l.noticeRect = SDL_FRect{l.panel.x + l.pad, curY, l.panel.w - l.pad * 2.0f, noticeH};
         curY += noticeH + (l.compact ? 5.0f : 8.0f);
     }
 
-    const float btnH = l.compact ? 28.0f : 34.0f;
+    const float btnH = dialogBtnH(l.compact, l.compact ? 28.0f : 34.0f);
     const float footerY = l.panel.y + l.panel.h - l.pad - btnH;
     l.resetBtn = SDL_FRect{l.panel.x + l.pad, footerY,
-                           l.compact ? 136.0f : 164.0f, btnH};
-    l.okBtn = SDL_FRect{l.panel.x + l.panel.w - l.pad - (l.compact ? 92.0f : 114.0f),
-                        footerY, l.compact ? 92.0f : 114.0f, btnH};
+                           l.compact ? 148.0f : 164.0f, btnH};
+    l.okBtn = SDL_FRect{l.panel.x + l.panel.w - l.pad - (l.compact ? 104.0f : 114.0f),
+                        footerY, l.compact ? 104.0f : 114.0f, btnH};
 
     l.tableRect = SDL_FRect{l.panel.x + l.pad, curY,
                             l.panel.w - l.pad * 2.0f,
@@ -481,24 +526,25 @@ struct NameEntryLayout {
 
 NameEntryLayout makeNameEntryLayout(int viewW, int viewH) {
     NameEntryLayout l;
-    l.panel = makeCardRect(540.0f, 360.0f, viewW, viewH);
+    l.panel = makeCardRect(540.0f, g_vm.touch ? 340.0f : 360.0f, viewW, viewH, false, g_vm.touch);
     l.compact = (l.panel.w < 500.0f || l.panel.h < 340.0f);
     l.pad = l.compact ? 14.0f : 22.0f;
     l.headerH = l.compact ? 46.0f : 56.0f;
 
     const float innerW = l.panel.w - l.pad * 2.0f;
-    const float sumY = l.panel.y + l.headerH + (l.compact ? 12.0f : 16.0f);
+    const float sumY = l.panel.y + l.headerH + (l.compact ? 10.0f : 16.0f);
     const float sumH = l.compact ? 68.0f : 82.0f;
     l.summaryBox = SDL_FRect{l.panel.x + l.pad, sumY, innerW, sumH};
 
-    const float btnH = l.compact ? 32.0f : 36.0f;
+    const float btnH = dialogBtnH(l.compact, l.compact ? 32.0f : 36.0f);
     const float footerY = l.panel.y + l.panel.h - l.pad - btnH;
     l.saveBtn = SDL_FRect{l.panel.x + l.panel.w - l.pad - 134.0f, footerY, 134.0f, btnH};
-    l.skipBtn = SDL_FRect{l.saveBtn.x - 10.0f - 96.0f, footerY, 96.0f, btnH};
+    const float skipW = g_vm.touch ? 100.0f : 96.0f;
+    l.skipBtn = SDL_FRect{l.saveBtn.x - 10.0f - skipW, footerY, skipW, btnH};
 
-    const float inputH = l.compact ? 36.0f : 42.0f;
-    const float inputY = std::min(footerY - 18.0f - inputH,
-                                  sumY + sumH + (l.compact ? 34.0f : 44.0f));
+    const float inputH = g_vm.touch ? 48.0f : (l.compact ? 36.0f : 42.0f);
+    const float inputY = std::min(footerY - (g_vm.touch ? 14.0f : 18.0f) - inputH,
+                                  sumY + sumH + (l.compact ? (g_vm.touch ? 32.0f : 34.0f) : 44.0f));
     l.inputBox = SDL_FRect{l.panel.x + l.pad, inputY, innerW, inputH};
     return l;
 }
@@ -515,31 +561,46 @@ struct GameOverLayout {
 
 GameOverLayout makeGameOverLayout(int viewW, int viewH) {
     GameOverLayout l;
-    l.panel = makeCardRect(580.0f, 460.0f, viewW, viewH);
+    l.panel = makeCardRect(580.0f, g_vm.narrow ? 560.0f : 460.0f, viewW, viewH, false);
     l.compact = (l.panel.w < 565.0f || l.panel.h < 440.0f);
     l.pad = l.compact ? 12.0f : 20.0f;
 
     const float innerW = l.panel.w - l.pad * 2.0f;
-    const float artH = l.compact ? 112.0f : 132.0f;
+    const float artH = l.compact ? 104.0f : 132.0f;
     l.artBox = SDL_FRect{l.panel.x + l.pad, l.panel.y + l.pad, innerW, artH};
 
     const float badgeW = std::min(innerW, 240.0f);
-    const float badgeH = l.compact ? 22.0f : 26.0f;
+    const float badgeH = l.compact ? 24.0f : 26.0f;
     l.modeBadge = SDL_FRect{l.panel.x + (l.panel.w - badgeW) * 0.5f,
                             l.artBox.y + l.artBox.h + (l.compact ? 8.0f : 10.0f),
                             badgeW, badgeH};
 
-    const float btnH = l.compact ? 32.0f : 36.0f;
-    const float footerY = l.panel.y + l.panel.h - l.pad - btnH;
+    const float btnH = dialogBtnH(l.compact, l.compact ? 32.0f : 36.0f);
     const float btnGap = 8.0f;
-    const float btnW = (innerW - btnGap * 3.0f) / 4.0f;
-    for (int i = 0; i < 4; ++i) {
-        l.buttons[i] = SDL_FRect{l.panel.x + l.pad + float(i) * (btnW + btnGap),
-                                 footerY, btnW, btnH};
+    float footerTop = 0.0f;
+    if (g_vm.narrow) {
+        const float footerY2 = l.panel.y + l.panel.h - l.pad - btnH;
+        const float footerY1 = footerY2 - btnGap - btnH;
+        const float bw = (innerW - btnGap) * 0.5f;
+        for (int i = 0; i < 4; ++i) {
+            const int r = i / 2;
+            const int c = i % 2;
+            l.buttons[i] = SDL_FRect{l.panel.x + l.pad + float(c) * (bw + btnGap),
+                                     r == 0 ? footerY1 : footerY2, bw, btnH};
+        }
+        footerTop = footerY1;
+    } else {
+        const float footerY = l.panel.y + l.panel.h - l.pad - btnH;
+        const float btnW = (innerW - btnGap * 3.0f) / 4.0f;
+        for (int i = 0; i < 4; ++i) {
+            l.buttons[i] = SDL_FRect{l.panel.x + l.pad + float(i) * (btnW + btnGap),
+                                     footerY, btnW, btnH};
+        }
+        footerTop = footerY;
     }
 
     const float statsY = l.modeBadge.y + l.modeBadge.h + (l.compact ? 8.0f : 12.0f);
-    const float statsH = std::max(80.0f, footerY - (l.compact ? 10.0f : 14.0f) - statsY);
+    const float statsH = std::max(80.0f, footerTop - (l.compact ? 10.0f : 14.0f) - statsY);
     const float gap = l.compact ? 8.0f : 10.0f;
     const float cardW = (innerW - gap) * 0.5f;
     const float cardH = (statsH - gap) * 0.5f;
@@ -561,6 +622,9 @@ struct CustomModeLayout {
     float pad = 16.0f;
     float headerH = 48.0f;
     bool compact = false;
+    bool narrow = false;
+    SDL_FRect bodyRect{};
+    float scrollMax = 0.0f;
     SDL_FRect presetLabel{};
     SDL_FRect presetPills[8]{};
     SDL_FRect leftCol{};
@@ -581,17 +645,18 @@ struct CustomModeLayout {
 
 CustomModeLayout makeCustomModeLayout(int viewW, int viewH) {
     CustomModeLayout l;
-    l.panel = makeCardRect(880.0f, 610.0f, viewW, viewH);
+    l.panel = makeCardRect(880.0f, 610.0f, viewW, viewH, true);
+    l.narrow = g_vm.narrow;
     l.compact = (l.panel.w < 640.0f || l.panel.h < 480.0f);
     l.pad = l.compact ? 12.0f : 18.0f;
-    l.headerH = l.compact ? 38.0f : 48.0f;
+    l.headerH = l.narrow ? 48.0f : (l.compact ? 38.0f : 48.0f);
 
     const float innerW = l.panel.w - l.pad * 2.0f;
     const float presetY = l.panel.y + l.headerH + (l.compact ? 6.0f : 8.0f);
-    const float pillH = l.compact ? 22.0f : 26.0f;
+    const float pillH = g_vm.touch ? 36.0f : (l.compact ? 22.0f : 26.0f);
     const float pillGapX = l.compact ? 4.0f : 6.0f;
     float presetEndY = presetY;
-    if (l.compact) {
+    if (l.compact || l.narrow) {
         const float pillGapY = 4.0f;
         const float pillW = (innerW - pillGapX * 3.0f) / 4.0f;
         for (int i = 0; i < 8; ++i) {
@@ -619,17 +684,67 @@ CustomModeLayout makeCustomModeLayout(int viewW, int viewH) {
         presetEndY = presetY + pillH;
     }
 
-    const float btnH = l.compact ? 28.0f : 34.0f;
+    const float btnH = dialogBtnH(l.compact, l.compact ? 28.0f : 34.0f);
     const float footerY = l.panel.y + l.panel.h - l.pad - btnH;
-    l.resetBtn = SDL_FRect{l.panel.x + l.pad, footerY,
-                           l.compact ? 116.0f : 142.0f, btnH};
-    l.applyBtn = SDL_FRect{l.panel.x + l.panel.w - l.pad - (l.compact ? 114.0f : 138.0f),
-                           footerY, l.compact ? 114.0f : 138.0f, btnH};
-    l.cancelBtn = SDL_FRect{l.applyBtn.x - 8.0f - (l.compact ? 84.0f : 102.0f),
-                            footerY, l.compact ? 84.0f : 102.0f, btnH};
+    const float resetW = l.narrow ? 88.0f : (l.compact ? 116.0f : 142.0f);
+    const float applyW = l.narrow ? 114.0f : (l.compact ? 114.0f : 138.0f);
+    const float cancelW = l.narrow ? 82.0f : (l.compact ? 84.0f : 102.0f);
+    l.resetBtn = SDL_FRect{l.panel.x + l.pad, footerY, resetW, btnH};
+    l.applyBtn = SDL_FRect{l.panel.x + l.panel.w - l.pad - applyW, footerY, applyW, btnH};
+    l.cancelBtn = SDL_FRect{l.applyBtn.x - 8.0f - cancelW, footerY, cancelW, btnH};
 
     const float bodyY = presetEndY + (l.compact ? 8.0f : 10.0f);
     const float bodyH = std::max(140.0f, footerY - (l.compact ? 8.0f : 10.0f) - bodyY);
+    l.bodyRect = SDL_FRect{l.panel.x + l.pad, bodyY, innerW, bodyH};
+
+    if (l.narrow) {
+        const float colPad = 10.0f;
+        const float colHeaderH = 34.0f;
+        const float stepBtnW = 42.0f;
+        const float valBoxW = 54.0f;
+        const float stepGap = 4.0f;
+        const float rowStep = 48.0f;
+        const float rowH = 44.0f;
+        const float btnStepH = 40.0f;
+        const float leftH = colHeaderH + 8.0f + 7.0f * rowStep + 6.0f;
+        const float rightH = colHeaderH + 8.0f + 8.0f * rowStep + 6.0f;
+        const float colGapY = 12.0f;
+        const float totalH = leftH + colGapY + rightH;
+        l.scrollMax = std::max(0.0f, totalH - bodyH);
+        const float scroll = std::clamp(g_scrollY, 0.0f, l.scrollMax);
+
+        const float y0 = bodyY - scroll;
+        l.leftCol = SDL_FRect{l.panel.x + l.pad, y0, innerW, leftH};
+        l.rightCol = SDL_FRect{l.panel.x + l.pad, y0 + leftH + colGapY, innerW, rightH};
+
+        const float rTop = l.leftCol.y + colHeaderH + 6.0f;
+        for (int r = 0; r < 7; ++r) {
+            const float ry = rTop + float(r) * rowStep;
+            const SDL_FRect rr{l.leftCol.x + colPad, ry, innerW - colPad * 2.0f, rowH};
+            l.ruleRow[r] = rr;
+            const float sy = rr.y + (rr.h - btnStepH) * 0.5f;
+            const float rightX = rr.x + rr.w - 4.0f;
+            l.rulePlus[r] = SDL_FRect{rightX - stepBtnW, sy, stepBtnW, btnStepH};
+            l.ruleBox[r] = SDL_FRect{l.rulePlus[r].x - stepGap - valBoxW, sy, valBoxW, btnStepH};
+            l.ruleMinus[r] = SDL_FRect{l.ruleBox[r].x - stepGap - stepBtnW, sy, stepBtnW, btnStepH};
+        }
+
+        const float wTop = l.rightCol.y + colHeaderH + 6.0f;
+        for (int r = 0; r < 8; ++r) {
+            const float ry = wTop + float(r) * rowStep;
+            const SDL_FRect rr{l.rightCol.x + colPad, ry, innerW - colPad * 2.0f, rowH};
+            l.weightRow[r] = rr;
+            const float sy = rr.y + (rr.h - btnStepH) * 0.5f;
+            const float rightX = rr.x + rr.w - 4.0f;
+            l.weightPlus[r] = SDL_FRect{rightX - stepBtnW, sy, stepBtnW, btnStepH};
+            l.weightBox[r] = SDL_FRect{l.weightPlus[r].x - stepGap - valBoxW, sy, valBoxW, btnStepH};
+            l.weightMinus[r] = SDL_FRect{l.weightBox[r].x - stepGap - stepBtnW, sy, stepBtnW, btnStepH};
+            l.checkBtn[r] = SDL_FRect{rr.x + 4.0f, rr.y,
+                                      std::max(40.0f, l.weightMinus[r].x - rr.x - 8.0f), rr.h};
+        }
+        return l;
+    }
+
     const float colGap = l.compact ? 10.0f : 14.0f;
     const float colW = (innerW - colGap) * 0.5f;
     l.leftCol = SDL_FRect{l.panel.x + l.pad, bodyY, colW, bodyH};
@@ -640,13 +755,13 @@ CustomModeLayout makeCustomModeLayout(int viewW, int viewH) {
     const float rowsTop = bodyY + colHeaderH + (l.compact ? 4.0f : 6.0f);
     const float rowsH = std::max(60.0f, bodyH - colHeaderH - (l.compact ? 8.0f : 12.0f));
 
-    const float stepBtnW = l.compact ? 22.0f : 26.0f;
+    const float stepBtnW = g_vm.touch ? 34.0f : (l.compact ? 22.0f : 26.0f);
     const float valBoxW = l.compact ? 44.0f : 52.0f;
     const float stepGap = 3.0f;
 
     const float ruleStep = rowsH / 7.0f;
     const float ruleRowH = std::min(l.compact ? 34.0f : 44.0f, ruleStep - 3.0f);
-    const float ruleBtnH = std::min(ruleRowH - 6.0f, l.compact ? 22.0f : 26.0f);
+    const float ruleBtnH = std::min(ruleRowH - 4.0f, g_vm.touch ? 34.0f : (l.compact ? 22.0f : 26.0f));
     for (int r = 0; r < 7; ++r) {
         const float ry = rowsTop + float(r) * ruleStep;
         const SDL_FRect rr{l.leftCol.x + colPad, ry, l.leftCol.w - colPad * 2.0f, ruleRowH};
@@ -660,7 +775,7 @@ CustomModeLayout makeCustomModeLayout(int viewW, int viewH) {
 
     const float weightStep = rowsH / 8.0f;
     const float weightRowH = std::min(l.compact ? 30.0f : 40.0f, weightStep - 3.0f);
-    const float weightBtnH = std::min(weightRowH - 4.0f, l.compact ? 22.0f : 25.0f);
+    const float weightBtnH = std::min(weightRowH - 4.0f, g_vm.touch ? 32.0f : (l.compact ? 22.0f : 25.0f));
     for (int r = 0; r < 8; ++r) {
         const float ry = rowsTop + float(r) * weightStep;
         const SDL_FRect rr{l.rightCol.x + colPad, ry, l.rightCol.w - colPad * 2.0f, weightRowH};
@@ -692,10 +807,10 @@ struct TutorialLayout {
 
 TutorialLayout makeTutorialLayout(int viewW, int viewH) {
     TutorialLayout l;
-    l.panel = makeCardRect(860.0f, 560.0f, viewW, viewH);
+    l.panel = makeCardRect(860.0f, 560.0f, viewW, viewH, true);
     l.compact = (l.panel.w < 640.0f || l.panel.h < 480.0f);
     l.pad = l.compact ? 12.0f : 20.0f;
-    l.headerH = l.compact ? 40.0f : 50.0f;
+    l.headerH = g_vm.narrow ? 48.0f : (l.compact ? 40.0f : 50.0f);
 
     const float badgeW = l.compact ? 86.0f : 102.0f;
     const float badgeH = l.compact ? 24.0f : 28.0f;
@@ -703,27 +818,48 @@ TutorialLayout makeTutorialLayout(int viewW, int viewH) {
                             l.panel.y + (l.headerH - badgeH) * 0.5f,
                             badgeW, badgeH};
 
-    const float btnH = l.compact ? 30.0f : 36.0f;
-    const float footerY = l.panel.y + l.panel.h - l.pad - btnH;
-    l.closeBtn = SDL_FRect{l.panel.x + l.pad, footerY,
-                           l.compact ? 74.0f : 92.0f, btnH};
+    const float btnH = dialogBtnH(l.compact, l.compact ? 30.0f : 36.0f);
+    const float innerW = l.panel.w - l.pad * 2.0f;
+    float footerTop = 0.0f;
+    if (g_vm.narrow) {
+        const float gap = 8.0f;
+        const float y2 = l.panel.y + l.panel.h - l.pad - btnH;
+        const float y1 = y2 - gap - btnH;
+        const float halfW = (innerW - gap) * 0.5f;
+        l.backBtn = SDL_FRect{l.panel.x + l.pad, y1, halfW, btnH};
+        l.nextBtn = SDL_FRect{l.backBtn.x + halfW + gap, y1, halfW, btnH};
+        l.closeBtn = SDL_FRect{l.panel.x + l.pad, y2, halfW * 0.85f, btnH};
+        l.startBtn = SDL_FRect{l.closeBtn.x + l.closeBtn.w + gap, y2, innerW - l.closeBtn.w - gap, btnH};
+        footerTop = y1;
+    } else {
+        const float footerY = l.panel.y + l.panel.h - l.pad - btnH;
+        l.closeBtn = SDL_FRect{l.panel.x + l.pad, footerY,
+                               l.compact ? 74.0f : 92.0f, btnH};
 
-    const float startW = l.compact ? 132.0f : 158.0f;
-    const float nextW = l.compact ? 72.0f : 90.0f;
-    const float backW = l.compact ? 80.0f : 98.0f;
-    const float gap = l.compact ? 6.0f : 8.0f;
-    l.startBtn = SDL_FRect{l.panel.x + l.panel.w - l.pad - startW, footerY, startW, btnH};
-    l.nextBtn = SDL_FRect{l.startBtn.x - gap - nextW, footerY, nextW, btnH};
-    l.backBtn = SDL_FRect{l.nextBtn.x - gap - backW, footerY, backW, btnH};
+        const float startW = l.compact ? 132.0f : 158.0f;
+        const float nextW = l.compact ? 72.0f : 90.0f;
+        const float backW = l.compact ? 80.0f : 98.0f;
+        const float gap = l.compact ? 6.0f : 8.0f;
+        l.startBtn = SDL_FRect{l.panel.x + l.panel.w - l.pad - startW, footerY, startW, btnH};
+        l.nextBtn = SDL_FRect{l.startBtn.x - gap - nextW, footerY, nextW, btnH};
+        l.backBtn = SDL_FRect{l.nextBtn.x - gap - backW, footerY, backW, btnH};
+        footerTop = footerY;
+    }
 
     const float bodyY = l.panel.y + l.headerH + (l.compact ? 10.0f : 14.0f);
-    const float bodyH = std::max(140.0f, footerY - (l.compact ? 10.0f : 14.0f) - bodyY);
-    const float innerW = l.panel.w - l.pad * 2.0f;
+    const float bodyH = std::max(140.0f, footerTop - (l.compact ? 10.0f : 14.0f) - bodyY);
     const float splitGap = l.compact ? 12.0f : 18.0f;
-    const float artW = std::floor((innerW - splitGap) * (l.compact ? 0.50f : 0.54f));
-    l.artBox = SDL_FRect{l.panel.x + l.pad, bodyY, artW, bodyH};
-    l.textBox = SDL_FRect{l.artBox.x + artW + splitGap, bodyY,
-                          innerW - artW - splitGap, bodyH};
+    if (g_vm.narrow) {
+        const float artH = std::floor((bodyH - splitGap) * 0.44f);
+        l.artBox = SDL_FRect{l.panel.x + l.pad, bodyY, innerW, artH};
+        l.textBox = SDL_FRect{l.panel.x + l.pad, bodyY + artH + splitGap,
+                              innerW, bodyH - artH - splitGap};
+    } else {
+        const float artW = std::floor((innerW - splitGap) * (l.compact ? 0.50f : 0.54f));
+        l.artBox = SDL_FRect{l.panel.x + l.pad, bodyY, artW, bodyH};
+        l.textBox = SDL_FRect{l.artBox.x + artW + splitGap, bodyY,
+                              innerW - artW - splitGap, bodyH};
+    }
     return l;
 }
 
@@ -741,10 +877,10 @@ struct HintLayout {
 
 HintLayout makeHintLayout(int viewW, int viewH, bool hasImage) {
     HintLayout l;
-    l.panel = makeCardRect(580.0f, 360.0f, viewW, viewH);
+    l.panel = makeCardRect(580.0f, g_vm.narrow ? 480.0f : 360.0f, viewW, viewH, false);
     l.compact = (l.panel.w < 540.0f || l.panel.h < 340.0f);
     l.pad = l.compact ? 12.0f : 20.0f;
-    l.headerH = l.compact ? 42.0f : 50.0f;
+    l.headerH = l.compact ? 44.0f : 50.0f;
 
     const float badgeW = l.compact ? 54.0f : 64.0f;
     const float badgeH = l.compact ? 22.0f : 24.0f;
@@ -752,9 +888,9 @@ HintLayout makeHintLayout(int viewW, int viewH, bool hasImage) {
                         l.panel.y + (l.headerH - badgeH) * 0.5f,
                         badgeW, badgeH};
 
-    const float btnH = l.compact ? 30.0f : 34.0f;
+    const float btnH = dialogBtnH(l.compact, l.compact ? 30.0f : 34.0f);
     const float footerY = l.panel.y + l.panel.h - l.pad - btnH;
-    const float okW = l.compact ? 94.0f : 110.0f;
+    const float okW = g_vm.touch ? 110.0f : (l.compact ? 94.0f : 110.0f);
     l.okBtn = SDL_FRect{l.panel.x + l.panel.w - l.pad - okW, footerY, okW, btnH};
     l.checkbox = SDL_FRect{l.panel.x + l.pad, footerY,
                            std::max(140.0f, l.okBtn.x - l.panel.x - l.pad - 10.0f), btnH};
@@ -763,7 +899,14 @@ HintLayout makeHintLayout(int viewW, int viewH, bool hasImage) {
     const float bodyH = std::max(80.0f, footerY - (l.compact ? 12.0f : 16.0f) - bodyY);
     const float innerW = l.panel.w - l.pad * 2.0f;
 
-    if (hasImage) {
+    if (hasImage && g_vm.narrow) {
+        const float artH = std::min(132.0f, bodyH * 0.38f);
+        const float artW = std::min(innerW, artH * 1.35f);
+        l.artBox = SDL_FRect{l.panel.x + (l.panel.w - artW) * 0.5f, bodyY, artW, artH};
+        const float gap = 10.0f;
+        l.textBox = SDL_FRect{l.panel.x + l.pad, bodyY + artH + gap,
+                              innerW, std::max(60.0f, bodyH - artH - gap)};
+    } else if (hasImage) {
         const float artW = l.compact ? 132.0f : 156.0f;
         const float artH = std::min(bodyH, l.compact ? 126.0f : 156.0f);
         l.artBox = SDL_FRect{l.panel.x + l.pad, bodyY + (bodyH - artH) * 0.5f, artW, artH};
@@ -789,20 +932,20 @@ struct ConfirmLayout {
 
 ConfirmLayout makeConfirmLayout(int viewW, int viewH, ConfirmKind kind) {
     ConfirmLayout l;
-    l.panel = makeCardRect(480.0f, 240.0f, viewW, viewH);
+    l.panel = makeCardRect(480.0f, g_vm.touch ? 260.0f : 240.0f, viewW, viewH, false);
     l.compact = (l.panel.w < 460.0f || l.panel.h < 240.0f);
     l.pad = l.compact ? 14.0f : 20.0f;
-    l.headerH = l.compact ? 40.0f : 48.0f;
+    l.headerH = l.compact ? 42.0f : 48.0f;
     l.singleButton = (kind == ConfirmKind::ResumeNotice);
 
-    const float btnH = l.compact ? 30.0f : 34.0f;
+    const float btnH = dialogBtnH(l.compact, l.compact ? 30.0f : 34.0f);
     const float footerY = l.panel.y + l.panel.h - l.pad - btnH;
     if (l.singleButton) {
         const float okW = 116.0f;
         l.okBtn = SDL_FRect{l.panel.x + l.panel.w - l.pad - okW, footerY, okW, btnH};
     } else {
-        const float okW = l.compact ? 116.0f : 132.0f;
-        const float cancelW = l.compact ? 94.0f : 108.0f;
+        const float okW = l.compact ? 124.0f : 132.0f;
+        const float cancelW = l.compact ? 98.0f : 108.0f;
         l.okBtn = SDL_FRect{l.panel.x + l.panel.w - l.pad - okW, footerY, okW, btnH};
         l.cancelBtn = SDL_FRect{l.okBtn.x - 10.0f - cancelW, footerY, cancelW, btnH};
     }
@@ -818,6 +961,7 @@ struct SimpleCloseLayout {
     float pad = 16.0f;
     float headerH = 46.0f;
     bool compact = false;
+    bool narrow = false;
     SDL_FRect body{};
     SDL_FRect closeBtn{};
 };
@@ -825,13 +969,14 @@ struct SimpleCloseLayout {
 SimpleCloseLayout makeSimpleCloseLayout(float desiredW, float desiredH,
                                           int viewW, int viewH) {
     SimpleCloseLayout l;
-    l.panel = makeCardRect(desiredW, desiredH, viewW, viewH);
+    l.panel = makeCardRect(desiredW, desiredH, viewW, viewH, desiredH >= 480.0f);
+    l.narrow = g_vm.narrow;
     l.compact = (l.panel.w < 640.0f || l.panel.h < 480.0f);
     l.pad = l.compact ? 12.0f : 20.0f;
-    l.headerH = l.compact ? 40.0f : 50.0f;
+    l.headerH = l.narrow ? 48.0f : (l.compact ? 40.0f : 50.0f);
 
-    const float btnH = l.compact ? 30.0f : 36.0f;
-    const float btnW = l.compact ? 96.0f : 116.0f;
+    const float btnH = dialogBtnH(l.compact, l.compact ? 30.0f : 36.0f);
+    const float btnW = l.compact ? 104.0f : 116.0f;
     const float footerY = l.panel.y + l.panel.h - l.pad - btnH;
     l.closeBtn = SDL_FRect{l.panel.x + l.panel.w - l.pad - btnW, footerY, btnW, btnH};
 
@@ -1053,7 +1198,7 @@ void drawStatisticsScreen(UiDraw& ui, int viewW, int viewH,
     const StatisticsLayout l = makeStatisticsLayout(viewW, viewH);
     ui.drawCardPanel(l.panel.x, l.panel.y, l.panel.w, l.panel.h);
 
-    const float rightReserved = (l.panel.x + l.panel.w - l.thisGamePill.x) + 12.0f;
+    const float rightReserved = l.narrow ? 0.0f : ((l.panel.x + l.panel.w - l.thisGamePill.x) + 12.0f);
     drawHeaderBand(ui, l.panel, l.headerH, "Game Statistics",
                    l.compact ? 16 : 20, {}, 11, rightReserved, l.pad);
 
@@ -1072,9 +1217,18 @@ void drawStatisticsScreen(UiDraw& ui, int viewW, int viewH,
 
     if (statsTab == 0) {
         const float gap = l.compact ? 10.0f : 14.0f;
-        const float colW = (l.content.w - gap) * 0.5f;
-        const SDL_FRect leftCard{l.content.x, l.content.y, colW, l.content.h};
-        const SDL_FRect rightCard{l.content.x + colW + gap, l.content.y, colW, l.content.h};
+        SDL_FRect leftCard{};
+        SDL_FRect rightCard{};
+        if (l.narrow) {
+            const float topH = std::floor((l.content.h - gap) * 0.54f);
+            leftCard = SDL_FRect{l.content.x, l.content.y, l.content.w, topH};
+            rightCard = SDL_FRect{l.content.x, l.content.y + topH + gap,
+                                  l.content.w, l.content.h - topH - gap};
+        } else {
+            const float colW = (l.content.w - gap) * 0.5f;
+            leftCard = SDL_FRect{l.content.x, l.content.y, colW, l.content.h};
+            rightCard = SDL_FRect{l.content.x + colW + gap, l.content.y, colW, l.content.h};
+        }
         drawSubPanel(ui, leftCard);
         drawSubPanel(ui, rightCard);
 
@@ -1186,7 +1340,7 @@ void drawHighscoresScreen(UiDraw& ui, int viewW, int viewH,
     const HighscoresLayout l = makeHighscoresLayout(viewW, viewH, !data.highscoreNotice.empty());
     ui.drawCardPanel(l.panel.x, l.panel.y, l.panel.w, l.panel.h);
 
-    const float rightReserved = (l.panel.x + l.panel.w - l.allTimePill.x) + 12.0f;
+    const float rightReserved = l.narrow ? 0.0f : ((l.panel.x + l.panel.w - l.allTimePill.x) + 12.0f);
     drawHeaderBand(ui, l.panel, l.headerH, "Highscores",
                    l.compact ? 16 : 20, {}, 11, rightReserved, l.pad);
 
@@ -1520,26 +1674,37 @@ void drawCustomModeScreen(UiDraw& ui, int viewW, int viewH,
                          pointInRect(mx, my, l.presetPills[i]));
     }
 
+    if (l.narrow && ui.renderer()) {
+        const SDL_Rect clip{
+            int(std::floor(l.bodyRect.x)),
+            int(std::floor(l.bodyRect.y)),
+            std::max(1, int(std::ceil(l.bodyRect.w))),
+            std::max(1, int(std::ceil(l.bodyRect.h)))
+        };
+        SDL_SetRenderClipRect(ui.renderer(), &clip);
+    }
+
     drawSubPanel(ui, l.leftCol);
     drawSubPanel(ui, l.rightCol);
 
-    const float colPad = l.compact ? 8.0f : 12.0f;
-    const int secSz = l.compact ? 12 : 14;
+    const float colPad = l.narrow ? 10.0f : (l.compact ? 8.0f : 12.0f);
+    const int secSz = l.narrow ? 14 : (l.compact ? 12 : 14);
     ui.drawText("Board Rules", l.leftCol.x + colPad,
-                l.leftCol.y + (l.compact ? 5.0f : 8.0f), secSz, kAccentColor);
+                l.leftCol.y + (l.compact && !l.narrow ? 5.0f : 8.0f), secSz, kAccentColor);
     ui.drawText("Jokers & Weights (0-10)", l.rightCol.x + colPad,
-                l.rightCol.y + (l.compact ? 5.0f : 8.0f), secSz, kAccentColor);
+                l.rightCol.y + (l.compact && !l.narrow ? 5.0f : 8.0f), secSz, kAccentColor);
 
     {
-        const float divY = l.leftCol.y + (l.compact ? 23.0f : 31.0f);
+        const float divY = l.leftCol.y + (l.narrow ? 32.0f : (l.compact ? 23.0f : 31.0f));
         const SDL_Color divCol{kDividerColor.r, kDividerColor.g, kDividerColor.b, 120};
         ui.drawHLine(l.leftCol.x + colPad, l.leftCol.x + l.leftCol.w - colPad, divY, divCol, 1.0f);
-        ui.drawHLine(l.rightCol.x + colPad, l.rightCol.x + l.rightCol.w - colPad, divY, divCol, 1.0f);
+        const float divY2 = l.rightCol.y + (l.narrow ? 32.0f : (l.compact ? 23.0f : 31.0f));
+        ui.drawHLine(l.rightCol.x + colPad, l.rightCol.x + l.rightCol.w - colPad, divY2, divCol, 1.0f);
     }
 
-    const int lblSz = l.compact ? 11 : 13;
-    const int valSz = l.compact ? 11 : 13;
-    const int stepSz = l.compact ? 12 : 14;
+    const int lblSz = l.narrow ? 13 : (l.compact ? 11 : 13);
+    const int valSz = l.narrow ? 13 : (l.compact ? 11 : 13);
+    const int stepSz = l.narrow ? 15 : (l.compact ? 12 : 14);
 
     for (int r = 0; r < 7; ++r) {
         const StepperSpec& spec = kRuleSteppers[size_t(r)];
@@ -1611,6 +1776,10 @@ void drawCustomModeScreen(UiDraw& ui, int viewW, int viewH,
         ui.drawModernButton(l.weightPlus[r], "+", stepSz,
                             pointInRect(mx, my, l.weightPlus[r]),
                             false, false, val >= spec.maxVal);
+    }
+
+    if (l.narrow && ui.renderer()) {
+        SDL_SetRenderClipRect(ui.renderer(), nullptr);
     }
 
     const int btnSz = l.compact ? 11 : 13;
@@ -1716,7 +1885,7 @@ void drawHintScreen(UiDraw& ui, const Assets& assets, int viewW, int viewH,
         : assets.hintImage(data.hintImageKey);
     const bool hasHintTex = (img && img->tex && img->w > 0 && img->h > 0);
     const Sprite fallbackSpr = (!hasHintTex && !data.hintImageKey.empty())
-        ? assets.sprite(data.hintImageKey)
+        ? assets.hintSprite(data.hintImageKey)
         : Sprite{};
     SDL_Texture* sprTex = fallbackSpr.valid ? assets.textureFor(fallbackSpr) : nullptr;
     const bool hasSpriteFallback = (sprTex && fallbackSpr.src.w > 0.0f && fallbackSpr.src.h > 0.0f);
@@ -1829,8 +1998,19 @@ void drawPersonalLetterScreen(UiDraw& ui, const Assets& assets, int viewW, int v
                     SDL_Color{228, 186, 86, 240}, kGoldColor);
 
     const float gap = l.compact ? 10.0f : 16.0f;
-    const float leftW = l.compact ? 136.0f : 176.0f;
-    const SDL_FRect leftArt{l.body.x, l.body.y, leftW, l.body.h};
+    SDL_FRect leftArt{};
+    SDL_FRect letterBox{};
+    if (l.narrow) {
+        const float artH = std::min(130.0f, l.body.h * 0.34f);
+        leftArt = SDL_FRect{l.body.x, l.body.y, l.body.w, artH};
+        letterBox = SDL_FRect{l.body.x, l.body.y + artH + gap,
+                              l.body.w, std::max(80.0f, l.body.h - artH - gap)};
+    } else {
+        const float leftW = l.compact ? 136.0f : 176.0f;
+        leftArt = SDL_FRect{l.body.x, l.body.y, leftW, l.body.h};
+        letterBox = SDL_FRect{leftArt.x + leftW + gap, l.body.y,
+                              l.body.w - leftW - gap, l.body.h};
+    }
     drawSubPanel(ui, leftArt, kSubPanelFill, SDL_Color{186, 150, 74, 210});
     const Texture& art0 = assets.personalArt(0);
     if (art0.tex && art0.w > 0 && art0.h > 0 && ui.renderer()) {
@@ -1841,11 +2021,21 @@ void drawPersonalLetterScreen(UiDraw& ui, const Assets& assets, int viewW, int v
     }
 
     const float artPad = l.compact ? 8.0f : 12.0f;
-    const float slotH = std::max(40.0f, (leftArt.h - artPad * 3.0f) * 0.5f);
-    const SDL_FRect slot1{leftArt.x + artPad, leftArt.y + artPad,
+    SDL_FRect slot1{};
+    SDL_FRect slot2{};
+    if (l.narrow) {
+        const float slotW = std::max(40.0f, (leftArt.w - artPad * 3.0f) * 0.5f);
+        slot1 = SDL_FRect{leftArt.x + artPad, leftArt.y + artPad,
+                          slotW, std::max(30.0f, leftArt.h - artPad * 2.0f)};
+        slot2 = SDL_FRect{slot1.x + slotW + artPad, leftArt.y + artPad,
+                          slotW, slot1.h};
+    } else {
+        const float slotH = std::max(40.0f, (leftArt.h - artPad * 3.0f) * 0.5f);
+        slot1 = SDL_FRect{leftArt.x + artPad, leftArt.y + artPad,
                           leftArt.w - artPad * 2.0f, slotH};
-    const SDL_FRect slot2{leftArt.x + artPad, slot1.y + slotH + artPad,
+        slot2 = SDL_FRect{leftArt.x + artPad, slot1.y + slotH + artPad,
                           leftArt.w - artPad * 2.0f, slotH};
+    }
 
     auto drawCompositeArt = [&](const Texture& tex, const SDL_FRect& slot,
                                 const char* fallback) {
@@ -1865,8 +2055,6 @@ void drawPersonalLetterScreen(UiDraw& ui, const Assets& assets, int viewW, int v
     drawCompositeArt(assets.personalArt(1), slot1, "Bonus Themes");
     drawCompositeArt(assets.personalArt(2), slot2, "Special Pieces");
 
-    const SDL_FRect letterBox{leftArt.x + leftW + gap, l.body.y,
-                              l.body.w - leftW - gap, l.body.h};
     drawSubPanel(ui, letterBox, SDL_Color{15, 24, 40, 232},
                  SDL_Color{140, 120, 72, 180});
 
@@ -1932,34 +2120,74 @@ void drawStrategyHintsScreen(UiDraw& ui, int viewW, int viewH,
     };
 
     const float gap = l.compact ? 8.0f : 12.0f;
-    const float cardW = (l.body.w - gap) * 0.5f;
-    const float cardH = (l.body.h - gap * 2.0f) / 3.0f;
-    const float cPad = l.compact ? 8.0f : 12.0f;
-    const int headSz = l.compact ? 11 : 13;
-
-    for (int i = 0; i < 6; ++i) {
-        const int row = i / 2;
-        const int col = i % 2;
-        const SDL_FRect card{
-            l.body.x + float(col) * (cardW + gap),
-            l.body.y + float(row) * (cardH + gap),
-            cardW,
-            cardH
-        };
-        drawSubPanel(ui, card);
+    if (l.narrow) {
+        const float cardH = 114.0f;
+        const float totalH = 6.0f * cardH + 5.0f * gap;
+        const float maxScroll = std::max(0.0f, totalH - l.body.h);
+        const float scroll = std::clamp(g_scrollY, 0.0f, maxScroll);
         if (SDL_Renderer* ren = ui.renderer()) {
-            SDL_FRect bar{card.x + 1.0f, card.y + 6.0f, 3.0f, std::max(8.0f, card.h - 12.0f)};
-            SDL_SetRenderDrawColor(ren, kCards[i].accent.r, kCards[i].accent.g,
-                                   kCards[i].accent.b, 235);
-            SDL_RenderFillRect(ren, &bar);
+            const SDL_Rect clip{int(std::floor(l.body.x)), int(std::floor(l.body.y)),
+                                std::max(1, int(std::ceil(l.body.w))),
+                                std::max(1, int(std::ceil(l.body.h)))};
+            SDL_SetRenderClipRect(ren, &clip);
         }
-        drawFittedText(ui, kCards[i].title, card.x + cPad + 4.0f, card.y + (l.compact ? 6.0f : 8.0f),
-                       card.w - cPad * 2.0f - 4.0f, headSz, 9, kCards[i].accent);
-        const float textTop = card.y + (l.compact ? 6.0f : 8.0f) + ui.lineHeight(headSz) + 4.0f;
-        const float textMaxH = std::max(24.0f, card.y + card.h - 6.0f - textTop);
-        drawWrappedFittedText(ui, kCards[i].body, card.x + cPad + 4.0f, textTop,
-                              card.w - cPad * 2.0f - 4.0f, textMaxH,
-                              l.compact ? 11 : 12, 8, kBodyColor, 1.24f);
+        const float cPad = 10.0f;
+        const int headSz = 13;
+        for (int i = 0; i < 6; ++i) {
+            const SDL_FRect card{
+                l.body.x,
+                l.body.y - scroll + float(i) * (cardH + gap),
+                l.body.w,
+                cardH
+            };
+            drawSubPanel(ui, card);
+            if (SDL_Renderer* ren = ui.renderer()) {
+                SDL_FRect bar{card.x + 1.0f, card.y + 6.0f, 3.0f, std::max(8.0f, card.h - 12.0f)};
+                SDL_SetRenderDrawColor(ren, kCards[i].accent.r, kCards[i].accent.g,
+                                       kCards[i].accent.b, 235);
+                SDL_RenderFillRect(ren, &bar);
+            }
+            drawFittedText(ui, kCards[i].title, card.x + cPad + 4.0f, card.y + 8.0f,
+                           card.w - cPad * 2.0f - 4.0f, headSz, 10, kCards[i].accent);
+            const float textTop = card.y + 8.0f + ui.lineHeight(headSz) + 4.0f;
+            const float textMaxH = std::max(24.0f, card.y + card.h - 8.0f - textTop);
+            drawWrappedFittedText(ui, kCards[i].body, card.x + cPad + 4.0f, textTop,
+                                  card.w - cPad * 2.0f - 4.0f, textMaxH,
+                                  12, 9, kBodyColor, 1.26f);
+        }
+        if (SDL_Renderer* ren = ui.renderer()) {
+            SDL_SetRenderClipRect(ren, nullptr);
+        }
+    } else {
+        const float cardW = (l.body.w - gap) * 0.5f;
+        const float cardH = (l.body.h - gap * 2.0f) / 3.0f;
+        const float cPad = l.compact ? 8.0f : 12.0f;
+        const int headSz = l.compact ? 11 : 13;
+
+        for (int i = 0; i < 6; ++i) {
+            const int row = i / 2;
+            const int col = i % 2;
+            const SDL_FRect card{
+                l.body.x + float(col) * (cardW + gap),
+                l.body.y + float(row) * (cardH + gap),
+                cardW,
+                cardH
+            };
+            drawSubPanel(ui, card);
+            if (SDL_Renderer* ren = ui.renderer()) {
+                SDL_FRect bar{card.x + 1.0f, card.y + 6.0f, 3.0f, std::max(8.0f, card.h - 12.0f)};
+                SDL_SetRenderDrawColor(ren, kCards[i].accent.r, kCards[i].accent.g,
+                                       kCards[i].accent.b, 235);
+                SDL_RenderFillRect(ren, &bar);
+            }
+            drawFittedText(ui, kCards[i].title, card.x + cPad + 4.0f, card.y + (l.compact ? 6.0f : 8.0f),
+                           card.w - cPad * 2.0f - 4.0f, headSz, 9, kCards[i].accent);
+            const float textTop = card.y + (l.compact ? 6.0f : 8.0f) + ui.lineHeight(headSz) + 4.0f;
+            const float textMaxH = std::max(24.0f, card.y + card.h - 6.0f - textTop);
+            drawWrappedFittedText(ui, kCards[i].body, card.x + cPad + 4.0f, textTop,
+                                  card.w - cPad * 2.0f - 4.0f, textMaxH,
+                                  l.compact ? 11 : 12, 8, kBodyColor, 1.24f);
+        }
     }
 
     ui.drawModernButton(l.closeBtn, "Close", l.compact ? 11 : 13,
@@ -1977,9 +2205,27 @@ void drawDetailedRulesScreen(UiDraw& ui, int viewW, int viewH,
                    11, 0.0f, l.pad);
 
     const float gap = l.compact ? 10.0f : 14.0f;
-    const float colW = (l.body.w - gap) * 0.5f;
-    const SDL_FRect leftCard{l.body.x, l.body.y, colW, l.body.h};
-    const SDL_FRect rightCard{l.body.x + colW + gap, l.body.y, colW, l.body.h};
+    SDL_FRect leftCard{};
+    SDL_FRect rightCard{};
+    if (l.narrow) {
+        const float leftH = 380.0f;
+        const float rightH = 440.0f;
+        const float totalH = leftH + gap + rightH;
+        const float maxScroll = std::max(0.0f, totalH - l.body.h);
+        const float scroll = std::clamp(g_scrollY, 0.0f, maxScroll);
+        if (SDL_Renderer* ren = ui.renderer()) {
+            const SDL_Rect clip{int(std::floor(l.body.x)), int(std::floor(l.body.y)),
+                                std::max(1, int(std::ceil(l.body.w))),
+                                std::max(1, int(std::ceil(l.body.h)))};
+            SDL_SetRenderClipRect(ren, &clip);
+        }
+        leftCard = SDL_FRect{l.body.x, l.body.y - scroll, l.body.w, leftH};
+        rightCard = SDL_FRect{l.body.x, l.body.y - scroll + leftH + gap, l.body.w, rightH};
+    } else {
+        const float colW = (l.body.w - gap) * 0.5f;
+        leftCard = SDL_FRect{l.body.x, l.body.y, colW, l.body.h};
+        rightCard = SDL_FRect{l.body.x + colW + gap, l.body.y, colW, l.body.h};
+    }
     drawSubPanel(ui, leftCard);
     drawSubPanel(ui, rightCard);
 
@@ -2093,6 +2339,10 @@ void drawDetailedRulesScreen(UiDraw& ui, int viewW, int viewH,
                            chosenSz, kBodyColor, 1.18f);
     }
 
+    if (l.narrow && ren) {
+        SDL_SetRenderClipRect(ren, nullptr);
+    }
+
     ui.drawModernButton(l.closeBtn, "Close", l.compact ? 11 : 13,
                         pointInRect(mx, my, l.closeBtn), true);
 }
@@ -2158,6 +2408,70 @@ DialogAction makeAction(DialogActionType type,
 } // namespace
 
 // ---------- Dialogs State Helpers ----------
+
+void Dialogs::setMetrics(const ViewMetrics& metrics) {
+    metrics_ = metrics;
+    g_vm = metrics;
+}
+
+void Dialogs::resetScroll() {
+    scrollY_ = 0.0f;
+    g_scrollY = 0.0f;
+    touchDragging_ = false;
+    touchMoved_ = 0.0f;
+}
+
+SDL_FRect Dialogs::nameInputRect(int viewW, int viewH) const {
+    return makeNameEntryLayout(viewW, viewH).inputBox;
+}
+
+bool Dialogs::handleTouchDown(Screen screen, int viewW, int viewH, float mx, float my) {
+    (void)screen;
+    (void)viewW;
+    (void)viewH;
+    (void)mx;
+    (void)my;
+    touchDragging_ = true;
+    touchLastY_ = my;
+    touchMoved_ = 0.0f;
+    return true;
+}
+
+bool Dialogs::handleTouchMotion(Screen screen, int viewW, int viewH, float mx, float my) {
+    (void)mx;
+    if (!touchDragging_) return false;
+    const float dy = my - touchLastY_;
+    touchLastY_ = my;
+    touchMoved_ += std::abs(dy);
+    if (touchMoved_ > 8.0f && g_vm.narrow) {
+        float maxScroll = 0.0f;
+        if (screen == Screen::CustomMode) {
+            maxScroll = makeCustomModeLayout(viewW, viewH).scrollMax;
+        } else if (screen == Screen::StrategyHints) {
+            const SimpleCloseLayout l = makeSimpleCloseLayout(780.0f, 540.0f, viewW, viewH);
+            maxScroll = std::max(0.0f, 6.0f * 114.0f + 5.0f * 8.0f - l.body.h);
+        } else if (screen == Screen::DetailedRules) {
+            const SimpleCloseLayout l = makeSimpleCloseLayout(780.0f, 550.0f, viewW, viewH);
+            maxScroll = std::max(0.0f, 380.0f + 10.0f + 440.0f - l.body.h);
+        }
+        scrollY_ = std::clamp(scrollY_ - dy, 0.0f, maxScroll);
+        g_scrollY = scrollY_;
+    }
+    return true;
+}
+
+bool Dialogs::handleTouchUp(Screen screen, int viewW, int viewH, float mx, float my,
+                            const DialogViewData& data, DialogAction& outAction) {
+    const bool wasDrag = touchMoved_ > 10.0f;
+    touchDragging_ = false;
+    touchMoved_ = 0.0f;
+    if (wasDrag) {
+        outAction = {};
+        return true;
+    }
+    outAction = handleClick(screen, viewW, viewH, mx, my, data);
+    return true;
+}
 
 void Dialogs::setStatsTab(int tab) {
     statsTab_ = std::clamp(tab, 0, 2);
@@ -2341,7 +2655,8 @@ DialogAction Dialogs::handleClick(Screen screen, int viewW, int viewH,
                 return {};
             }
         }
-        for (int r = 0; r < 7; ++r) {
+        const bool inScrollBody = !l.narrow || pointInRect(mx, my, l.bodyRect);
+        for (int r = 0; inScrollBody && r < 7; ++r) {
             const StepperSpec& spec = kRuleSteppers[size_t(r)];
             const int step = (shift && spec.maxVal >= 10) ? spec.step * 5 : spec.step;
             if (pointInRect(mx, my, l.ruleMinus[r])) {
@@ -2355,7 +2670,7 @@ DialogAction Dialogs::handleClick(Screen screen, int viewW, int viewH,
                 return {};
             }
         }
-        for (int r = 0; r < 8; ++r) {
+        for (int r = 0; inScrollBody && r < 8; ++r) {
             const WeightStepperSpec& spec = kWeightSteppers[size_t(r)];
             const int step = shift ? spec.step * 5 : spec.step;
             if (pointInRect(mx, my, l.checkBtn[r])) {
