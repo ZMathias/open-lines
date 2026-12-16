@@ -78,6 +78,7 @@ endif
 
 hd-assets:
 	python3 tools/build_hd_assets.py
+	python3 tools/build_magnet_hint.py
 
 package:
 ifeq ($(IS_WINDOWS_HOST),)

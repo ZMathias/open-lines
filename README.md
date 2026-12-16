@@ -40,6 +40,14 @@ make -j
 ./arcade-lines
 ```
 
+Or use the cross-platform wrapper script:
+
+```bash
+./build.sh -p linux -t      # Linux Release + CTest
+./build.sh -p windows       # Windows x64 (MinGW-w64 or native vcpkg)
+./build.sh -p android       # Android arm64-v8a debug APK
+```
+
 ### Android
 
 See [docs/android.md](docs/android.md) for SDK/NDK/vcpkg setup, building `app-debug.apk`, sideloading via `adb`, and desktop simulation flags (`--form-factor`, `--insets`, `--layout-test`).

@@ -19,13 +19,6 @@
 #include <sstream>
 #include <utility>
 
-namespace {
-
-constexpr int MW = 650;
-constexpr int MH = 490;
-
-} // namespace
-
 bool App::init(const std::string& cliData, bool fullscreen, bool mute,
                int cliSize, bool ephemeral) {
     ephemeral_ = ephemeral;

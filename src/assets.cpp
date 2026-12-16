@@ -186,6 +186,7 @@ Texture loadTextureFile(SDL_Renderer* r, const std::string& path,
     return out;
 }
 
+#ifndef __ANDROID__
 // Bilinear resize used only for the set1/set2 backgrounds, which the original
 // builds by scaling the set3 layout sheet once at load time.
 Image resizeBilinear(const Image& src, int w, int h) {
@@ -224,6 +225,7 @@ Image resizeBilinear(const Image& src, int w, int h) {
     }
     return out;
 }
+#endif
 
 int getInt(const std::map<std::string, std::string>& strings,
            const std::string& key, int fallback) {

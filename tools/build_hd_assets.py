@@ -351,10 +351,11 @@ def build_pack(src_root: Path, dst_root: Path, scale: int, jobs: int) -> None:
                 continue
             ext = item.suffix.lower()
             if ext in (".jpg", ".jpeg", ".bmp"):
+                # Upscale small hint pictures at least 4x so mobile HD dialogs stay crisp.
                 process_whole_image(
                     item,
                     dst_hints / item.name,
-                    scale=scale,
+                    scale=max(scale, 4),
                     deblock=(ext in (".jpg", ".jpeg")),
                 )
             else:
