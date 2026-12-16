@@ -2045,7 +2045,7 @@ void drawDetailedRulesScreen(UiDraw& ui, int viewW, int viewH,
         const char* desc;
         SDL_Color badge;
     };
-    static const SpecialDesc kSpecials[7] = {
+    static const SpecialDesc kSpecials[8] = {
         {"Two-Color", "Counts as either of its two displayed colors.", {82, 168, 238, 255}},
         {"Joker", "Matches any color (needs at least 1 real color).", {218, 122, 240, 255}},
         {"Multiplier", "Wildcard; 3x, 6x, or 9x multiplies the line's points.", {248, 202, 76, 255}},
@@ -2053,15 +2053,16 @@ void drawDetailedRulesScreen(UiDraw& ui, int viewW, int viewH,
         {"Dynamite", "Wildcard; blasts all balls of the line's main color.", {240, 96, 92, 255}},
         {"Fan", "Cannot move; wildcard that blows one nearby ball away.", {142, 198, 246, 255}},
         {"Hourglass", "Time mode wildcard; adds +15 seconds when cleared.", {110, 224, 232, 255}},
+        {"Magnet", "Wildcard; pulls the nearest ball in a straight lane next to it.", {232, 96, 96, 255}},
     };
     const float spTop = rightCard.y + (l.compact ? 26.0f : 34.0f);
     const float spH = std::max(70.0f, rightCard.y + rightCard.h - cPad - spTop);
-    const float spStep = spH / 7.0f;
+    const float spStep = spH / 8.0f;
     const float spRowH = spStep - 3.0f;
     const int spNameSz = l.compact ? 10 : 12;
     const int spDescSz = l.compact ? 10 : 11;
 
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < 8; ++i) {
         const SDL_FRect rr{rightCard.x + cPad, spTop + float(i) * spStep,
                            rightCard.w - cPad * 2.0f, spRowH};
         if (ren) {

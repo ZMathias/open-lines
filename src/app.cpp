@@ -2484,6 +2484,18 @@ int App::rulesTest() {
               "persisted viewed hint stays suppressed across restart while unviewed hints offer");
         std::error_code hec;
         std::filesystem::remove_all(hintTmpDir, hec);
+
+        if (assets_.hasOriginalArt()) {
+            for (int hi = 0; hi < static_cast<int>(HintId::Count); ++hi) {
+                const HintContent& hc = HintManager::content(static_cast<HintId>(hi));
+                const Texture* tex = assets_.hintImage(hc.imageKey);
+                const Sprite spr = assets_.sprite(hc.imageKey);
+                const bool hasVis = (tex && tex->tex && tex->w > 0 && tex->h > 0) ||
+                                    (spr.valid && assets_.textureFor(spr));
+                const std::string msg = std::string("hint visual loaded for ") + hc.imageKey;
+                check(hasVis, msg.c_str());
+            }
+        }
     }
 
     // Transformed .als scaling & UI scaling sanity checks.
@@ -2954,10 +2966,22 @@ int App::screenshot(const std::string& path, int mode, uint32_t seed, int moves,
         startGame(modeIdx);
         game_.updateAnimations(2.0f);
         setScreen(Screen::About);
-    } else if (screen == "hint" || screen == "hint-magnet") {
+    } else if (screen.rfind("hint", 0) == 0) {
         startGame(modeIdx);
         game_.updateAnimations(2.0f);
-        hints_.openExplicit(screen == "hint-magnet" ? HintId::Magnet : HintId::Joker);
+        HintId hid = HintId::Joker;
+        if (screen == "hint-combo") hid = HintId::Combo;
+        else if (screen == "hint-drag" || screen == "hint-questionsign") hid = HintId::DragMove;
+        else if (screen == "hint-invalid" || screen == "hint-nopath") hid = HintId::InvalidMove;
+        else if (screen == "hint-twocolor") hid = HintId::TwoColor;
+        else if (screen == "hint-joker") hid = HintId::Joker;
+        else if (screen == "hint-bucket") hid = HintId::PaintBucket;
+        else if (screen == "hint-dynamite") hid = HintId::Dynamite;
+        else if (screen == "hint-multi") hid = HintId::Multiplier;
+        else if (screen == "hint-fan") hid = HintId::Propeller;
+        else if (screen == "hint-hourglass") hid = HintId::Hourglass;
+        else if (screen == "hint-magnet") hid = HintId::Magnet;
+        hints_.openExplicit(hid);
         dialogs_.setHintDontShowAgain(false);
         setScreen(Screen::Hint);
     } else if (screen == "magnet") {
