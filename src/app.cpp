@@ -2528,6 +2528,147 @@ int App::rulesTest() {
         check(g.at(6, 5).color >= 0 && g.at(6, 5).color <= 7,
               "bucket colour excludes the last regular colour");
     }
+    // Repainted TwoColor (Green/Yellow -> non-Green/Yellow, e.g. Blue/Yellow):
+    // 1. No longer clears in a 5-ball Green column, still clears in newColor or Yellow.
+    // 2. pieceSprite() matches CreateSimpleColoredBallBlitter (0x004c4180) and
+    //    BoardRenderer composites non-canonical distinct pairs into 4 quadrants.
+    {
+        bool testedRepaint = false;
+        for (uint32_t s = 1; s < 64 && !testedRepaint; ++s) {
+            Game g;
+            g.setSeed(s);
+            g.start(base());
+            g.debugClearBoard();
+            for (int x = 0; x < 4; ++x) g.debugSet(x, 4, reg(2));
+            g.debugSet(4, 4, kind(PieceKind::PaintBucket));
+            g.debugSet(6, 5, two(5, 4)); // Green/Yellow
+            g.debugResolve();
+            const Piece rep = g.at(6, 5);
+            if (rep.kind == PieceKind::TwoColor && rep.color != 5 && rep.color != 4) {
+                testedRepaint = true;
+                check(rep.color2 == 4, "repainted Green/Yellow preserves color2 == 4");
+
+                // 5-ball Green column with repainted ball must NOT clear.
+                Game gGreen; gGreen.start(base()); gGreen.debugClearBoard();
+                gGreen.debugSet(6, 3, reg(5));
+                gGreen.debugSet(6, 4, reg(5));
+                gGreen.debugSet(6, 5, rep);
+                gGreen.debugSet(6, 6, reg(5));
+                gGreen.debugSet(6, 7, reg(5));
+                gGreen.debugResolve();
+                check(gGreen.score() == 0 && gGreen.at(6, 5).kind == PieceKind::TwoColor,
+                      "repainted Green/Yellow does not match Green");
+
+                // 5-ball newColor column MUST clear.
+                Game gNew; gNew.start(base()); gNew.debugClearBoard();
+                gNew.debugSet(6, 3, reg(rep.color));
+                gNew.debugSet(6, 4, reg(rep.color));
+                gNew.debugSet(6, 5, rep);
+                gNew.debugSet(6, 6, reg(rep.color));
+                gNew.debugSet(6, 7, reg(rep.color));
+                gNew.debugResolve();
+                check(gNew.score() > 0 && gNew.at(6, 5).empty(),
+                      "repainted TwoColor matches its new primary color");
+
+                // 5-ball Yellow (color2) column MUST clear.
+                Game gYel; gYel.start(base()); gYel.debugClearBoard();
+                gYel.debugSet(6, 3, reg(4));
+                gYel.debugSet(6, 4, reg(4));
+                gYel.debugSet(6, 5, rep);
+                gYel.debugSet(6, 6, reg(4));
+                gYel.debugSet(6, 7, reg(4));
+                gYel.debugResolve();
+                check(gYel.score() > 0 && gYel.at(6, 5).empty(),
+                      "repainted TwoColor still matches its preserved color2");
+            }
+        }
+        check(testedRepaint, "found deterministic seed producing non-Green/Yellow bucket repaint");
+
+        if (assets_.hasOriginalArt()) {
+            const auto& sp = boardRenderer_.sprites();
+            const Sprite* sBW = boardRenderer_.pieceSprite(two(1, 3), 0.0f, true);
+            const Sprite* sRO = boardRenderer_.pieceSprite(two(2, 6), 0.0f, true);
+            const Sprite* sGY = boardRenderer_.pieceSprite(two(5, 4), 0.0f, true);
+            const Sprite* sBY = boardRenderer_.pieceSprite(two(1, 4), 0.0f, true);
+            const Sprite* sYY = boardRenderer_.pieceSprite(two(4, 4), 0.0f, true);
+            check(sBW == &sp.twoColor[0] && sRO == &sp.twoColor[1] && sGY == &sp.twoColor[2],
+                  "canonical TwoColor pairs select twocolor* sprites");
+            check(sBY == &sp.regular[1] && sYY == &sp.regular[4],
+                  "non-canonical TwoColor pairs fall back to regular[color] in pieceSprite");
+
+            if (renderer_) {
+                Game gVis;
+                gVis.start(base());
+                gVis.debugClearBoard();
+                gVis.debugSet(0, 0, two(1, 4)); // Blue/Yellow
+                ViewInputs vin;
+                vin.screenW = float(std::max(1, assets_.layout().backgroundW));
+                vin.screenH = float(std::max(1, assets_.layout().backgroundH));
+                vin.dp = 1.0f;
+                const GameView gv = computeGameView(assets_.layout(), false, vin);
+                SDL_Texture* tmp = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_RGBA32,
+                                                     SDL_TEXTUREACCESS_TARGET,
+                                                     std::max(1, gv.canvasW), std::max(1, gv.canvasH));
+                if (tmp) {
+                    SDL_SetRenderTarget(renderer_, tmp);
+                    SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
+                    SDL_RenderClear(renderer_);
+                    BoardViewState bs;
+                    bs.reducedMotion = true;
+                    boardRenderer_.render(boardUi_, assets_, gVis, bs, gv);
+                    SDL_Surface* surf = SDL_RenderReadPixels(renderer_, nullptr);
+                    SDL_SetRenderTarget(renderer_, nullptr);
+                    check(surf != nullptr, "ReadPixels succeeded for repainted TwoColor visual check");
+                    const SDL_FPoint o = gv.cellOrigin(0, 0);
+                    auto sample = [&](SDL_Surface* s, float fx, float fy, Uint8& r, Uint8& gr, Uint8& b) {
+                        const int px = std::clamp(int(std::lround(o.x + gv.cell * fx)), 0, s->w - 1);
+                        const int py = std::clamp(int(std::lround(o.y + gv.cell * fy)), 0, s->h - 1);
+                        Uint8 a = 0;
+                        SDL_ReadSurfacePixel(s, px, py, &r, &gr, &b, &a);
+                    };
+                    if (surf) {
+                        Uint8 rTL = 0, gTL = 0, bTL = 0;
+                        Uint8 rTR = 0, gTR = 0, bTR = 0;
+                        Uint8 rBL = 0, gBL = 0, bBL = 0;
+                        Uint8 rBR = 0, gBR = 0, bBR = 0;
+                        sample(surf, 0.32f, 0.32f, rTL, gTL, bTL);
+                        sample(surf, 0.68f, 0.32f, rTR, gTR, bTR);
+                        sample(surf, 0.32f, 0.68f, rBL, gBL, bBL);
+                        sample(surf, 0.68f, 0.68f, rBR, gBR, bBR);
+                        // TL & BR should be Blue (b > r + 40); TR & BL should be Yellow (r > 120, g > 120, b < 90).
+                        check(int(bTL) > int(rTL) + 40 && int(bBR) > int(rBR) + 40,
+                              "Blue/Yellow composite renders Blue in TL and BR quadrants");
+                        check(rTR > 120 && gTR > 120 && bTR < 90 &&
+                                  rBL > 120 && gBL > 120 && bBL < 90,
+                              "Blue/Yellow composite renders Yellow in TR and BL quadrants");
+                        SDL_DestroySurface(surf);
+                    }
+
+                    // Also verify rendering with Colorblind Symbols enabled.
+                    SDL_SetRenderTarget(renderer_, tmp);
+                    SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 255);
+                    SDL_RenderClear(renderer_);
+                    bs.colorblind = true;
+                    boardRenderer_.render(boardUi_, assets_, gVis, bs, gv);
+                    SDL_Surface* surfCb = SDL_RenderReadPixels(renderer_, nullptr);
+                    SDL_SetRenderTarget(renderer_, nullptr);
+                    check(surfCb != nullptr, "ReadPixels succeeded for Colorblind Blue/Yellow check");
+                    if (surfCb) {
+                        Uint8 rTL = 0, gTL = 0, bTL = 0;
+                        Uint8 rTR = 0, gTR = 0, bTR = 0;
+                        sample(surfCb, 0.28f, 0.25f, rTL, gTL, bTL);
+                        sample(surfCb, 0.72f, 0.25f, rTR, gTR, bTR);
+                        check(int(bTL) > int(rTL) + 40,
+                              "Colorblind Blue/Yellow keeps Blue in TL quadrant");
+                        check(rTR > 120 && gTR > 120 && bTR < 90,
+                              "Colorblind Blue/Yellow keeps Yellow in TR quadrant");
+                        SDL_DestroySurface(surfCb);
+                    }
+                    SDL_DestroyTexture(tmp);
+                }
+            }
+        }
+    }
     // Dynamite removes two-colour balls that contain the row colour.
     {
         Game g; g.start(base()); g.debugClearBoard();

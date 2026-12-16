@@ -103,11 +103,29 @@ and seeding once from OS entropy at process start (`--seed` remains deterministi
 ### Paint-bucket colour and two-colour repaint (resolved)
 
 `TFivepLevel__RandomBallColor` returns `random() % (regularColors - 1)`. The
-port uses that. `TPaintBucketJoker__RepaintNeighbors` (`0x0041979c`) writes only the
-first colour of a two-colour ball (`+0x1e8`), leaving the second (`+0x1f0`).
-The port does the same.  The original has no separate handling for the case
-where the new first colour equals the second; it keeps drawing the fixed
-two-colour sprite, and the port does too.  This is not a port gap.
+port uses that. `TPaintBucketJoker__RepaintNeighbors` (`0x0041979c`) checks
+`TColoredBall__IsColored` (`0x0041bed4`, returning `1` for both
+`TSimpleColoredBall` and `TTwoColorBall`), dynamically casts (`0x00607378`) to
+`TColoredBall*`, writes only `+0x1e8` (`color`), leaves `+0x1f0` (`secondcolor`,
+returned by `TTwoColorBall` vtable `+0x5c` `0x004dfeac`) untouched, and calls
+`0x004bdc14(ball + 0x134)`. That helper invokes `(ball + 0x134)->vtable[+0x08]`
+(`0x004140a0` via thunk `0x004dff0d`), which calls
+`TFivepBlitAnimatorFactory__CreateSimpleColoredBallBlitter` (`0x004c4180`) and
+pushes the new blitter onto `TBlitQueue` (`0x00452f84` → `0x00489bc0`, swapped
+in by `TBlitQueue::Step` `0x0048a45c`).
+
+Inside `0x004c4180`, only `(1,3)` → `twocolorbluewhite`, `(2,6)` →
+`twocolorredorange`, and `(5,4)` → `twocolorgreenyellow` select two-colour
+sprites; any other `(color1, color2)` pair falls back to the solid
+`regular[color1]` sprite, even though `TColoredBall__FitsTogetherWith`
+(`0x00417df4`), `TDissolvedStructure__GetMostFrequentColor` (`0x004c1f60`), and
+`TAbstractBoard__ExplodeColor` (`0x005181d8`) still read `+0x1f0` (`color2`).
+The port keeps the original `+0x1e8`-only mutation and matching/dynamite rules
+in `Game::paintBucketSetState()` (`src/game.cpp`), and updates
+`BoardRenderer` (`src/board_renderer.cpp`) so `pieceSprite()` matches
+`0x004c4180` while `drawPiece()` dynamically composites a 4-quadrant ball
+(`color` in TL/BR, `color2` in TR/BL) for non-canonical distinct pairs and draws
+`regular[color]` when `color == color2`.
 
 ### Most-frequent-colour tie-breaking (resolved)
 

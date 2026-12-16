@@ -137,11 +137,15 @@ const Sprite* BoardRenderer::pieceSprite(const Piece& p, float animTime, bool re
     case PieceKind::Regular:
         return &sprites_.regular[std::clamp(p.color, 0, 8)];
     case PieceKind::TwoColor:
-        // Original TwoColor subclasses keep immutable color2 (3=blue/white,
-        // 4=green/yellow, 6=red/orange) even when PaintBucket repaints color.
-        if (p.color2 == 3) return &sprites_.twoColor[0];
-        if (p.color2 == 4) return &sprites_.twoColor[2];
-        return &sprites_.twoColor[1];
+        // Original TFivepBlitAnimatorFactory::CreateSimpleColoredBallBlitter
+        // (0x004c4180) only selects a twocolor* sprite for the three canonical
+        // pairs (1,3), (2,6), (5,4); any other pair falls back to regular[color].
+        // drawPiece() composites non-canonical distinct pairs from regular[color]
+        // and regular[color2] so both active colours remain visible.
+        if (p.color == 1 && p.color2 == 3) return &sprites_.twoColor[0];
+        if (p.color == 2 && p.color2 == 6) return &sprites_.twoColor[1];
+        if (p.color == 5 && p.color2 == 4) return &sprites_.twoColor[2];
+        return &sprites_.regular[std::clamp(p.color, 0, 8)];
     case PieceKind::Joker: return &sprites_.joker;
     case PieceKind::Dynamite: return &sprites_.dynamite;
     case PieceKind::PaintBucket: return &sprites_.paintBucket;
@@ -164,20 +168,70 @@ void BoardRenderer::drawPiece(UiDraw& ui, const Assets& assets, const Piece& p,
                               bool reducedMotion, bool colorblind) const {
     if (p.empty() || scale <= 0.0f) return;
     const float cell = float(assets.layout().cell);
-    const Sprite* s = pieceSprite(p, animTime, reducedMotion);
-    SDL_Texture* tex = (s && s->valid) ? assets.textureFor(*s) : nullptr;
-    if (!s || !s->valid || !tex) {
-        SDL_FRect r{x + cell * 0.12f, y + cell * 0.12f, cell * 0.76f, cell * 0.76f};
-        SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
-        SDL_SetRenderDrawColor(renderer_, 200, 200, 200, 220);
-        SDL_RenderFillRect(renderer_, &r);
-        return;
-    }
     const float w = cell * scale;
     const float ox = x + (cell - w) * 0.5f;
     const float oy = y + (cell - w) * 0.5f;
-    SDL_FRect dst{ox, oy, w, w};
-    SDL_RenderTexture(renderer_, tex, &s->src, &dst);
+
+    const bool isCanonicalTwoColor =
+        (p.color == 1 && p.color2 == 3) ||
+        (p.color == 2 && p.color2 == 6) ||
+        (p.color == 5 && p.color2 == 4);
+    const bool compositeTwoColor =
+        p.kind == PieceKind::TwoColor && p.color != p.color2 && !isCanonicalTwoColor;
+
+    bool rendered = false;
+    if (compositeTwoColor) {
+        const Sprite& s1 = sprites_.regular[std::clamp(p.color, 0, 8)];
+        const Sprite& s2 = sprites_.regular[std::clamp(p.color2, 0, 8)];
+        SDL_Texture* tex1 = s1.valid ? assets.textureFor(s1) : nullptr;
+        SDL_Texture* tex2 = s2.valid ? assets.textureFor(s2) : nullptr;
+        if (tex1 && tex2) {
+            // Composite the 4 quadrants matching the shipped twocolor* layout:
+            // top-left & bottom-right = color, top-right & bottom-left = color2.
+            const float sw1 = s1.src.w * 0.5f;
+            const float sw2 = s1.src.w - sw1;
+            const float sh1 = s1.src.h * 0.5f;
+            const float sh2 = s1.src.h - sh1;
+            const float sw1_b = s2.src.w * 0.5f;
+            const float sw2_b = s2.src.w - sw1_b;
+            const float sh1_b = s2.src.h * 0.5f;
+            const float sh2_b = s2.src.h - sh1_b;
+            const float w1 = w * 0.5f;
+            const float w2 = w - w1;
+            const float h1 = w * 0.5f;
+            const float h2 = w - h1;
+
+            const SDL_FRect srcTL{s1.src.x, s1.src.y, sw1, sh1};
+            const SDL_FRect srcTR{s2.src.x + sw1_b, s2.src.y, sw2_b, sh1_b};
+            const SDL_FRect srcBL{s2.src.x, s2.src.y + sh1_b, sw1_b, sh2_b};
+            const SDL_FRect srcBR{s1.src.x + sw1, s1.src.y + sh1, sw2, sh2};
+
+            const SDL_FRect dstTL{ox, oy, w1, h1};
+            const SDL_FRect dstTR{ox + w1, oy, w2, h1};
+            const SDL_FRect dstBL{ox, oy + h1, w1, h2};
+            const SDL_FRect dstBR{ox + w1, oy + h1, w2, h2};
+
+            SDL_RenderTexture(renderer_, tex1, &srcTL, &dstTL);
+            SDL_RenderTexture(renderer_, tex2, &srcTR, &dstTR);
+            SDL_RenderTexture(renderer_, tex2, &srcBL, &dstBL);
+            SDL_RenderTexture(renderer_, tex1, &srcBR, &dstBR);
+            rendered = true;
+        }
+    }
+
+    if (!rendered) {
+        const Sprite* s = pieceSprite(p, animTime, reducedMotion);
+        SDL_Texture* tex = (s && s->valid) ? assets.textureFor(*s) : nullptr;
+        if (!s || !s->valid || !tex) {
+            SDL_FRect r{x + cell * 0.12f, y + cell * 0.12f, cell * 0.76f, cell * 0.76f};
+            SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+            SDL_SetRenderDrawColor(renderer_, 200, 200, 200, 220);
+            SDL_RenderFillRect(renderer_, &r);
+            return;
+        }
+        SDL_FRect dst{ox, oy, w, w};
+        SDL_RenderTexture(renderer_, tex, &s->src, &dst);
+    }
 
     if (colorblind && scale >= 0.45f &&
         (p.kind == PieceKind::Regular || p.kind == PieceKind::TwoColor ||

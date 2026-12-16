@@ -62,13 +62,13 @@ public:
     SDL_FRect musicButtonRect(const GameView& view) const;
 
     const SpriteCache& sprites() const { return sprites_; }
+    const Sprite* pieceSprite(const Piece& p, float animTime, bool reducedMotion) const;
     bool idleGlintActive() const { return glintActive_; }
     int idleGlintX() const { return glintX_; }
     int idleGlintY() const { return glintY_; }
     float idleGlintTime() const { return glintT_; }
 
 private:
-    const Sprite* pieceSprite(const Piece& p, float animTime, bool reducedMotion) const;
     void drawPiece(UiDraw& ui, const Assets& assets, const Piece& p,
                    float x, float y, float scale, float animTime,
                    bool reducedMotion, bool colorblind) const;

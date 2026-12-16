@@ -663,7 +663,10 @@ void Game::paintBucketSetState(const Cell& b) {
                 p.color = newColor;
                 p.color2 = -1;
             } else if (p.kind == PieceKind::TwoColor) {
-                p.color = newColor; // second colour is unchanged in the original
+                // TPaintBucketJoker__RepaintNeighbors (0x0041979c) writes only
+                // +0x1e8 (color) and leaves +0x1f0 (secondcolor) untouched;
+                // BoardRenderer composites non-canonical pairs honestly.
+                p.color = newColor;
             }
         }
     }

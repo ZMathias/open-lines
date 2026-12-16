@@ -81,8 +81,23 @@ scores normally.
 | green/yellow | 5 | 4 |
 
 It fits a row of either colour. It scores as one normal ball. The paint bucket
-changes only its first colour (the original writes `+0x1e8` and leaves
-`+0x1f0` untouched).
+(`TPaintBucketJoker__RepaintNeighbors` `0x0041979c`) writes only its first
+colour (`+0x1e8`) and leaves `+0x1f0` (`secondcolor`) untouched, then calls
+`0x004bdc14(ball + 0x134)` → `0x004140a0` →
+`TFivepBlitAnimatorFactory__CreateSimpleColoredBallBlitter` (`0x004c4180`) to
+queue a replacement blitter via `0x00452f84` / `0x00489bc0` (swapped in by
+`TBlitQueue::Step` `0x0048a45c`). Because `CreateSimpleColoredBallBlitter` only
+selects a `twocolor*` sprite for the three canonical pairs `(1,3)`, `(2,6)`,
+and `(5,4)` and falls back to the solid `color1` sprite (`blue`, `red`,
+`green`, etc.) for any other pair, the original binary renders a repainted
+non-canonical two-colour ball as a solid `newColor` ball even though
+`TColoredBall::FitsTogetherWith` (`0x00417df4`),
+`TDissolvedStructure::GetMostFrequentColor` (`0x004c1f60`), and
+`TAbstractBoard::ExplodeColor` (`0x005181d8`) still read `+0x1f0`. The port
+keeps the exact `+0x1e8` mutation and matching rules, but `BoardRenderer`
+composites a 4-quadrant ball from both active colours (`color` in TL/BR,
+`color2` in TR/BL) whenever `(color, color2)` is distinct and non-canonical, and
+draws `regular[color]` when `color == color2`.
 
 ## Simple joker
 
@@ -258,7 +273,14 @@ sparkle path; the frame index is `t / 0.64 * 14`.
 
 ## What the port still approximates
 
-- The bucket's two-colour repaint changes only the first colour, matching the
-  binary. When the new first colour equals the second colour the ball is still
-  drawn with its fixed two-colour sprite, as in the original.
+- For repainted two-colour balls (`TPaintBucketJoker__RepaintNeighbors` `0x0041979c`
+  mutates `+0x1e8` while leaving `+0x1f0` untouched), the original's
+  `CreateSimpleColoredBallBlitter` (`0x004c4180`) falls back to the solid
+  `regular[color1]` sprite whenever `(color1, color2)` is not one of the three
+  canonical pairs `(1,3)`, `(2,6)`, `(5,4)`, hiding the still-active second
+  colour. The port intentionally improves visual honesty by compositing a
+  4-quadrant two-colour sprite from `regular[color]` and `regular[color2]` for
+  non-canonical distinct pairs (and drawing `regular[color]` when
+  `color == color2`), while keeping matching, dynamite, and save/load logic
+  identical to the original.
 - The magnet is intentionally absent.
