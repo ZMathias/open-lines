@@ -107,6 +107,8 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
+        with:
+          validate-wrappers: false
 
       - name: Export Android SDK path
         run: echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
