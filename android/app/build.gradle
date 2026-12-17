@@ -31,6 +31,10 @@ android {
                           "-DVCPKG_OVERLAY_TRIPLETS=${rootDir}/../cmake/vcpkg-triplets",
                           "-DVCPKG_MANIFEST_DIR=${rootDir}/..",
                           '-DVCPKG_INSTALL_OPTIONS=--clean-after-build'
+                if (System.getenv('CI')) {
+                    arguments '-DCMAKE_C_COMPILER_LAUNCHER=ccache',
+                              '-DCMAKE_CXX_COMPILER_LAUNCHER=ccache'
+                }
             }
         }
     }

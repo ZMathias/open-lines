@@ -44,14 +44,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Cache vcpkg dependencies
+      - name: Setup MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Get vcpkg commit
+        id: vcpkg-rev
+        shell: pwsh
+        run: |
+          $sha = git -C $env:VCPKG_INSTALLATION_ROOT rev-parse --short HEAD 2>$null
+          if (-not $sha) { $sha = $env:ImageVersion }
+          echo "sha=$sha" >> $env:GITHUB_OUTPUT
+
+      - name: Cache vcpkg binary archives
         uses: actions/cache@v4
         with:
-          path: |
-            build-windows/vcpkg_installed
-            ~/AppData/Local/vcpkg/archives
-          key: vcpkg-win-${{ hashFiles('vcpkg.json', '.github/vcpkg-triplets/x64-windows.cmake') }}
+          path: ~/AppData/Local/vcpkg/archives
+          key: vcpkg-win-${{ steps.vcpkg-rev.outputs.sha }}-${{ hashFiles('vcpkg.json', '.github/vcpkg-triplets/x64-windows.cmake') }}
           restore-keys: |
+            vcpkg-win-${{ steps.vcpkg-rev.outputs.sha }}-
             vcpkg-win-
           save-always: true
 
@@ -60,17 +72,18 @@ jobs:
         env:
           SDL_VIDEODRIVER: offscreen
         run: |
-          cmake -S . -B build-windows ^
+          cmake -S . -B build-windows -G Ninja ^
+            -DCMAKE_BUILD_TYPE=Release ^
             -DCMAKE_TOOLCHAIN_FILE="%VCPKG_INSTALLATION_ROOT%\scripts\buildsystems\vcpkg.cmake" ^
             -DVCPKG_TARGET_TRIPLET=x64-windows ^
             -DVCPKG_OVERLAY_TRIPLETS="${{ github.workspace }}/.github/vcpkg-triplets"
-          cmake --build build-windows --config Release -j
-          ctest --test-dir build-windows -C Release --output-on-failure
+          cmake --build build-windows -j
+          ctest --test-dir build-windows --output-on-failure
 
       - name: Package release
         shell: cmd
         run: |
-          cpack --config build-windows/CPackConfig.cmake -C Release -B build-windows/cpack
+          cpack --config build-windows/CPackConfig.cmake -B build-windows/cpack
           if not exist packaged mkdir packaged
           copy /Y build-windows\cpack\*.zip packaged\
 
@@ -92,29 +105,56 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Install Android SDK components
-        run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-            "platforms;android-35" \
-            "build-tools;35.0.0" \
-            "ndk;27.2.12479018" \
-            "cmake;3.22.1"
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
 
-      - name: Cache vcpkg & Gradle
+      - name: Export Android SDK path
+        run: echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+
+      - name: Cache pinned Android SDK components
         uses: actions/cache@v4
         with:
           path: |
-            ~/vcpkg
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: android-${{ hashFiles('vcpkg.json', 'android/gradle/wrapper/gradle-wrapper.properties', 'android/app/build.gradle') }}
+            ${{ env.ANDROID_HOME }}/ndk/27.2.12479018
+            ${{ env.ANDROID_HOME }}/cmake/3.22.1
+            ${{ env.ANDROID_HOME }}/platforms/android-35
+            ${{ env.ANDROID_HOME }}/build-tools/35.0.0
+          key: android-sdk-35-ndk-27.2.12479018-cmake-3.22.1
+
+      - name: Install missing Android SDK components
+        run: |
+          MISSING=()
+          [ -d "$ANDROID_HOME/platforms/android-35" ] || MISSING+=("platforms;android-35")
+          [ -d "$ANDROID_HOME/build-tools/35.0.0" ] || MISSING+=("build-tools;35.0.0")
+          [ -d "$ANDROID_HOME/ndk/27.2.12479018" ] || MISSING+=("ndk;27.2.12479018")
+          [ -d "$ANDROID_HOME/cmake/3.22.1" ] || MISSING+=("cmake;3.22.1")
+          if [ ${#MISSING[@]} -gt 0 ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "${MISSING[@]}"
+          fi
 
       - name: Bootstrap vcpkg
+        id: vcpkg-rev
         run: |
           if [ ! -x "$HOME/vcpkg/vcpkg" ]; then
             git clone --depth 1 https://github.com/microsoft/vcpkg.git "$HOME/vcpkg"
             "$HOME/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
           fi
+          echo "sha=$(git -C "$HOME/vcpkg" rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache vcpkg binary archives
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/vcpkg/archives
+          key: vcpkg-android-${{ steps.vcpkg-rev.outputs.sha }}-${{ hashFiles('vcpkg.json', 'cmake/vcpkg-triplets/arm64-android.cmake') }}
+          restore-keys: |
+            vcpkg-android-${{ steps.vcpkg-rev.outputs.sha }}-
+            vcpkg-android-
+          save-always: true
+
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: android-ccache
 
       - name: Build release APK
         run: ./build.sh -p android -c Release
