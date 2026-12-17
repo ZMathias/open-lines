@@ -740,9 +740,10 @@ bool Game::magnetProcessAction(const Cell& f) {
         const int ballX = x;
         const int ballY = y;
         Piece p = board_[ballY][ballX];
+        if (!p.movable()) continue; // never pull immovable pieces (e.g. Fan)
         board_[adjY][adjX] = p;
         board_[ballY][ballX] = Piece{};
-        if (p.kind == PieceKind::Propeller || p.kind == PieceKind::Magnet) {
+        if (p.kind == PieceKind::Magnet) {
             for (size_t pi = size_t(propellerCursor_); pi < pendingPropellers_.size(); ++pi) {
                 if (pendingPropellers_[pi].x == ballX && pendingPropellers_[pi].y == ballY) {
                     pendingPropellers_[pi] = Cell{adjX, adjY};

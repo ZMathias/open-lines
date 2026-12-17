@@ -49,6 +49,18 @@ jobs:
           cmake --build build -j
           ctest --test-dir build --output-on-failure
 
+      - name: Package release
+        run: |
+          cpack --config build/CPackConfig.cmake -B build/cpack
+          mkdir -p packaged
+          cp build/cpack/*.tar.gz packaged/
+
+      - name: Upload packaged release
+        uses: actions/upload-artifact@v4
+        with:
+          name: packaged-linux
+          path: packaged/
+
   windows:
     runs-on: windows-latest
     steps:
@@ -70,6 +82,19 @@ jobs:
             -DVCPKG_TARGET_TRIPLET=x64-windows
           cmake --build build-windows --config Release -j
           ctest --test-dir build-windows -C Release --output-on-failure
+
+      - name: Package release
+        shell: cmd
+        run: |
+          cpack --config build-windows/CPackConfig.cmake -C Release -B build-windows/cpack
+          if not exist packaged mkdir packaged
+          copy /Y build-windows\cpack\*.zip packaged\
+
+      - name: Upload packaged release
+        uses: actions/upload-artifact@v4
+        with:
+          name: packaged-windows
+          path: packaged/
 
   android:
     runs-on: ubuntu-latest
@@ -107,5 +132,34 @@ jobs:
             "$HOME/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
           fi
 
-      - name: Build debug APK
-        run: ./build.sh -p android
+      - name: Build release APK
+        run: ./build.sh -p android -c Release
+
+      - name: Package release
+        run: |
+          mkdir -p packaged
+          cp android/app/build/outputs/apk/release/app-release-unsigned.apk \
+            packaged/arcade-lines-2x-android-arm64-v8a-unsigned.apk
+
+      - name: Upload packaged release
+        uses: actions/upload-artifact@v4
+        with:
+          name: packaged-android
+          path: packaged/
+
+  package:
+    needs: [linux, windows, android]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download platform packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: packaged-*
+          path: packaged
+          merge-multiple: true
+
+      - name: Upload packaged folder
+        uses: actions/upload-artifact@v4
+        with:
+          name: packaged
+          path: packaged/

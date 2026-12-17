@@ -3341,6 +3341,27 @@ int App::rulesTest() {
                   gPull.score() > 0,
               "Magnet pulls remote ball adjacent and completes/dissolves 5-ball line");
 
+        // Magnet must not pull an immovable Fan (or pull through a Fan), skipping to the next ray.
+        Game gFanBlock;
+        gFanBlock.start(ml2);
+        gFanBlock.debugClearBoard();
+        gFanBlock.debugSet(4, 1, kind(PieceKind::Propeller)); // Fan North of (4,4)
+        gFanBlock.debugSet(4, 0, reg(2));                     // Ball behind Fan (must not pass through)
+        gFanBlock.debugSet(4, 5, reg(4));                     // Adjacent South ball (blocks Fan blow & skipped by Magnet)
+        gFanBlock.debugSet(1, 4, reg(3));                     // Ball West of (4,4) across open gap
+        gFanBlock.debugSet(5, 4, mag);
+        gFanBlock.takeEvents();
+        check(gFanBlock.move(5, 4, 4, 4), "Magnet moves to (4,4) near Fan");
+        gFanBlock.updateAnimations(1.0f);
+        gFanBlock.updateAnimations(1.0f);
+        check(gFanBlock.at(4, 1).kind == PieceKind::Propeller &&
+                  gFanBlock.at(4, 0).kind == PieceKind::Regular &&
+                  gFanBlock.at(4, 0).color == 2 &&
+                  gFanBlock.at(3, 4).kind == PieceKind::Regular &&
+                  gFanBlock.at(3, 4).color == 3 &&
+                  gFanBlock.at(1, 4).empty(),
+              "Magnet does not move Fan (or pull behind it) and pulls next movable ball instead");
+
         // 3. CustomLevelConfig presets, tickboxes, and settings round-trip.
         const LevelData timePreset = defaultLevelData(7);
         CustomLevelConfig cfg = CustomLevelConfig::fromLevelData(timePreset);

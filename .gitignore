@@ -2,6 +2,7 @@
 build/
 build-*/
 dist/
+packaged/
 out/
 vcpkg_installed/
 *.o
