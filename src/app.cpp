@@ -143,7 +143,8 @@ bool App::init(const std::string& cliData, bool fullscreen, bool mute,
                          ? std::max(240, maxDisplayH_ - int(std::ceil(float(MENU_BAR_H) * displayScale_)))
                          : 0;
     std::string assetError;
-    assets_.load(renderer_, dataDir_, &assetError, maxW, maxH, prefSet);
+    assets_.load(renderer_, dataDir_, &assetError, maxW, maxH, prefSet,
+                 settings_.proceduralGraphics, displayScale_);
 
     applyAudioSettings();
     if (!ephemeral_) {
@@ -242,7 +243,8 @@ void App::reloadGpuResources() {
                          ? std::max(240, maxDisplayH_ - int(std::ceil(float(MENU_BAR_H) * displayScale_)))
                          : 0;
     std::string err;
-    assets_.load(renderer_, dataDir_, &err, maxW, maxH, prefSet);
+    assets_.load(renderer_, dataDir_, &err, maxW, maxH, prefSet,
+                 settings_.proceduralGraphics, displayScale_);
     boardRenderer_.rebuildSprites(assets_);
     ui_.setAssets(&assets_);
     boardUi_.setAssets(&assets_);
@@ -539,7 +541,7 @@ void App::setGraphicsSize(int set) {
         return;
     }
 
-    if (assets_.hasOriginalArt()) {
+    if (assets_.hasOriginalArt() || assets_.isProcedural()) {
         if (assets_.reloadGraphicsSet(renderer_, targetSet)) {
             boardRenderer_.rebuildSprites(assets_);
             ui_.setAssets(&assets_);
@@ -550,7 +552,8 @@ void App::setGraphicsSize(int set) {
         const int maxH = (set == 0) ? maxDisplayH_ : 0;
         audio_.shutdown();
         std::string err;
-        assets_.load(renderer_, dataDir_, &err, maxW, maxH, set);
+        assets_.load(renderer_, dataDir_, &err, maxW, maxH, set,
+                     settings_.proceduralGraphics, displayScale_);
         boardRenderer_.rebuildSprites(assets_);
         ui_.setAssets(&assets_);
         boardUi_.setAssets(&assets_);
@@ -561,6 +564,28 @@ void App::setGraphicsSize(int set) {
     }
     applyWindowSize();
     syncAutoGraphicsSet(false);
+    saveCurrentSettings();
+}
+
+void App::setGraphicsPipeline(bool procedural) {
+    if (settings_.proceduralGraphics == procedural && assets_.isProcedural() == procedural) {
+        saveCurrentSettings();
+        return;
+    }
+    settings_.proceduralGraphics = procedural;
+    const int prefSet = effectivePreferredSet();
+    const int maxW = (prefSet == 0) ? maxDisplayW_ : 0;
+    const int maxH = (prefSet == 0 && maxDisplayH_ > 0)
+                         ? std::max(240, maxDisplayH_ - int(std::ceil(float(MENU_BAR_H) * displayScale_)))
+                         : 0;
+    const float targetScale = std::clamp(std::max(displayScale_, gameCanvasScale_), 1.0f, 3.0f);
+    assets_.setProceduralMode(renderer_, procedural, prefSet, maxW, maxH, targetScale);
+    boardRenderer_.rebuildSprites(assets_);
+    ui_.setAssets(&assets_);
+    boardUi_.setAssets(&assets_);
+    applyWindowSize();
+    syncAutoGraphicsSet(false);
+    updateFrameMetrics();
     saveCurrentSettings();
 }
 
@@ -608,10 +633,11 @@ void App::setAssetPack(int index) {
     audio_.shutdown();
     dataDir_ = chosen.path;
     settings_.assetPack = chosen.id;
+    settings_.proceduralGraphics = false;
     refreshAssetPacks();
 
     std::string err;
-    assets_.load(renderer_, dataDir_, &err, maxW, maxH, prefSet);
+    assets_.load(renderer_, dataDir_, &err, maxW, maxH, prefSet, false, displayScale_);
     boardRenderer_.rebuildSprites(assets_);
     ui_.setAssets(&assets_);
     boardUi_.setAssets(&assets_);
@@ -1064,6 +1090,8 @@ void App::activateMenu(int id) {
     if (id == MenuSize1) { setGraphicsSize(1); return; }
     if (id == MenuSize2) { setGraphicsSize(2); return; }
     if (id == MenuSize3) { setGraphicsSize(3); return; }
+    if (id == MenuPipelineAssets) { setGraphicsPipeline(false); return; }
+    if (id == MenuPipelineProcedural) { setGraphicsPipeline(true); return; }
     if (id >= MenuAssetPackBase && id <= MenuAssetPackMax) {
         setAssetPack(id - MenuAssetPackBase);
         return;
@@ -1324,7 +1352,7 @@ int App::chooseAutoSet(int availW, int availH, bool useHysteresis) const {
 }
 
 void App::syncAutoGraphicsSet(bool useHysteresis) {
-    if (effectivePreferredSet() != 0 || !assets_.hasOriginalArt()) return;
+    if (effectivePreferredSet() != 0 || (!assets_.hasOriginalArt() && !assets_.isProcedural())) return;
     const int availW = frameWidth();
     const int availH = std::max(1, frameHeight() - ribbonPixels());
     const int desired = chooseAutoSet(availW, availH, useHysteresis);
@@ -1350,7 +1378,7 @@ void App::updateFrameMetrics() {
     vin.insets = Platform::isTouchUi() ? Platform::safeInsets(window_) : Insets{};
     vin.dp = displayScale_;
     vin.touchUi = Platform::isTouchUi();
-    if (assets_.hasOriginalArt()) {
+    if (assets_.hasStyledArt()) {
         auto sw = [](const Sprite& s, float fb) {
             return s.valid ? (s.logicalW > 0.0f ? s.logicalW : s.src.w) : fb;
         };
@@ -1474,6 +1502,7 @@ MenuCheckState App::makeMenuCheckState() const {
     s.pathPreview = settings_.pathPreview;
     s.colorblind = settings_.colorblind;
     s.reducedMotion = settings_.reducedMotion;
+    s.proceduralGraphics = settings_.proceduralGraphics;
     s.sfxOn = !mute_ && settings_.sfxOn;
     s.musicOn = !mute_ && settings_.musicOn;
     s.sfxVolume = settings_.sfxVolume;
@@ -1522,6 +1551,9 @@ void App::renderFrame() {
     const float desiredScale = std::max(gameCanvasScale_,
                                         assets_.layout().isHdPack() ? packScale : 1.0f);
     float renderScale = std::clamp(desiredScale, 1.0f, 4.0f);
+    if (assets_.isProcedural() && assets_.ensureProceduralScale(renderer_, renderScale)) {
+        boardRenderer_.rebuildSprites(assets_);
+    }
     if (maxTexSize_ > 0) {
         const float texCap = std::min(float(maxTexSize_) / float(gw),
                                       float(maxTexSize_) / float(gh));
@@ -3598,6 +3630,36 @@ int App::selfTest() {
                     game.gameOver() ? 1 : 0, ok ? "ok" : "FAIL");
         if (!ok) ++failures;
     }
+
+    // Verify runtime hot-swapping between original sprite assets and procedural pipeline.
+    if (renderer_) {
+        const bool origProc = settings_.proceduralGraphics;
+        setGraphicsPipeline(true);
+        const bool procOk = assets_.isProcedural() &&
+                            assets_.ballAtlas() != nullptr &&
+                            assets_.fontAtlas() != nullptr &&
+                            assets_.titleTexture() != nullptr &&
+                            assets_.glowTexture().tex != nullptr &&
+                            assets_.glitzernTexture() != nullptr &&
+                            assets_.particleTexture().tex != nullptr &&
+                            assets_.cloudTexture().tex != nullptr &&
+                            assets_.gameOverArt() != nullptr &&
+                            boardRenderer_.sprites().empty.valid &&
+                            boardRenderer_.sprites().joker.valid &&
+                            boardRenderer_.sprites().propeller[0].valid;
+        if (!procOk) {
+            std::printf("procedural hot-swap FAIL\n");
+            ++failures;
+        }
+        setGraphicsPipeline(origProc);
+        const bool restoreOk = (assets_.isProcedural() == origProc) &&
+                               (assets_.ballAtlas() != nullptr);
+        if (!restoreOk) {
+            std::printf("pipeline restore hot-swap FAIL\n");
+            ++failures;
+        }
+    }
+
     if (failures == 0) std::printf("self-test OK\n");
     return failures == 0 ? 0 : 1;
 }

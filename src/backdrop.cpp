@@ -1,7 +1,9 @@
 #include "backdrop.h"
+#include "procedural_assets.h"
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace {
 
@@ -12,21 +14,55 @@ void drawCornerGradient(SDL_Renderer* renderer, int w, int h, const AlsLayout& L
         return SDL_FColor{float(c.r) / 255.0f, float(c.g) / 255.0f,
                           float(c.b) / 255.0f, float(c.a) / 255.0f};
     };
+    const SDL_FColor cTL = toFColor(L.bgTL);
+    const SDL_FColor cTR = toFColor(L.bgTR);
+    const SDL_FColor cBL = toFColor(L.bgBL);
+    const SDL_FColor cBR = toFColor(L.bgBR);
+    auto bilerp = [&](float u, float v) {
+        auto mixC = [](float a, float b, float c, float d, float uu, float vv) {
+            const float top = a + (b - a) * uu;
+            const float bot = c + (d - c) * uu;
+            return top + (bot - top) * vv;
+        };
+        return SDL_FColor{
+            mixC(cTL.r, cTR.r, cBL.r, cBR.r, u, v),
+            mixC(cTL.g, cTR.g, cBL.g, cBR.g, u, v),
+            mixC(cTL.b, cTR.b, cBL.b, cBR.b, u, v),
+            1.0f
+        };
+    };
 
+    constexpr int kCols = 8;
+    constexpr int kRows = 16;
     const float fw = float(w);
     const float fh = float(h);
-    SDL_Vertex verts[4]{};
-    verts[0].position = SDL_FPoint{0.0f, 0.0f};
-    verts[0].color = toFColor(L.bgTL);
-    verts[1].position = SDL_FPoint{fw, 0.0f};
-    verts[1].color = toFColor(L.bgTR);
-    verts[2].position = SDL_FPoint{fw, fh};
-    verts[2].color = toFColor(L.bgBR);
-    verts[3].position = SDL_FPoint{0.0f, fh};
-    verts[3].color = toFColor(L.bgBL);
-
-    const int indices[6] = {0, 1, 2, 0, 2, 3};
-    SDL_RenderGeometry(renderer, nullptr, verts, 4, indices, 6);
+    SDL_Vertex verts[(kCols + 1) * (kRows + 1)]{};
+    for (int r = 0; r <= kRows; ++r) {
+        const float v = float(r) / float(kRows);
+        for (int c = 0; c <= kCols; ++c) {
+            const float u = float(c) / float(kCols);
+            SDL_Vertex& vert = verts[r * (kCols + 1) + c];
+            vert.position = SDL_FPoint{fw * u, fh * v};
+            vert.color = bilerp(u, v);
+        }
+    }
+    int indices[kCols * kRows * 6]{};
+    int ii = 0;
+    for (int r = 0; r < kRows; ++r) {
+        for (int c = 0; c < kCols; ++c) {
+            const int i0 = r * (kCols + 1) + c;
+            const int i1 = i0 + 1;
+            const int i2 = i0 + (kCols + 1);
+            const int i3 = i2 + 1;
+            indices[ii++] = i0;
+            indices[ii++] = i1;
+            indices[ii++] = i3;
+            indices[ii++] = i0;
+            indices[ii++] = i3;
+            indices[ii++] = i2;
+        }
+    }
+    SDL_RenderGeometry(renderer, nullptr, verts, (kCols + 1) * (kRows + 1), indices, ii);
 }
 
 void drawPlaceholderPlate(SDL_Renderer* renderer, const SDL_FRect& r) {
@@ -86,6 +122,33 @@ void draw(SDL_Renderer* renderer, const Assets& assets, const GameView& view, bo
     const AlsLayout& L = assets.layout();
 
     drawCornerGradient(renderer, view.canvasW, view.canvasH, L);
+
+    if (assets.isProcedural() && assets.chromeCache()) {
+        ProceduralAssets::ChromeCache* cc = assets.chromeCache();
+        float rsx = 1.0f;
+        float rsy = 1.0f;
+        SDL_GetRenderScale(renderer, &rsx, &rsy);
+        const float rs = std::clamp(std::max(rsx, rsy), 1.0f, 4.0f);
+        const float cellRatio = view.cell / 80.0f;
+
+        auto drawProcPanel = [&](ProceduralAssets::PanelKind kind, const SDL_FRect& dst, float baseRadius) {
+            if (dst.w <= 0.0f || dst.h <= 0.0f) return;
+            const int pw = std::max(8, int(std::lround(dst.w * rs)));
+            const int ph = std::max(8, int(std::lround(dst.h * rs)));
+            const float rad = std::clamp(baseRadius * rs, 2.0f, std::min(float(pw), float(ph)) * 0.45f);
+            if (SDL_Texture* tex = cc->panelTexture(renderer, kind, pw, ph, rad)) {
+                SDL_RenderTexture(renderer, tex, nullptr, &dst);
+            }
+        };
+
+        drawProcPanel(ProceduralAssets::PanelKind::Bezel, view.bezelDst, 6.0f * cellRatio);
+        drawProcPanel(ProceduralAssets::PanelKind::ScorePlate, view.scorePlate, 13.0f * cellRatio);
+        if (timeBased) {
+            drawProcPanel(ProceduralAssets::PanelKind::ScorePlate, view.timePlate, 13.0f * cellRatio);
+        }
+        drawProcPanel(ProceduralAssets::PanelKind::PreviewWell, view.previewPlate, 13.0f * cellRatio);
+        return;
+    }
 
     SDL_Texture* sheet = assets.sheet();
     if (!assets.hasOriginalArt() || !sheet) {

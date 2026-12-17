@@ -1,5 +1,6 @@
 #include "board_renderer.h"
 #include "backdrop.h"
+#include "procedural_assets.h"
 
 #include <algorithm>
 #include <cmath>
@@ -426,8 +427,53 @@ void BoardRenderer::drawHud(UiDraw& ui, const Assets& assets, const Game& game,
                             const BoardViewState& state, const GameView& view) const {
     const AlsLayout& L = assets.layout();
     const bool baked = (view.kind == ViewKind::Baked);
+    float rsx = 1.0f;
+    float rsy = 1.0f;
+    SDL_GetRenderScale(renderer_, &rsx, &rsy);
+    const float rs = std::clamp(std::max(rsx, rsy), 1.0f, 4.0f);
 
-    if (!assets.hasOriginalArt()) {
+    if (assets.isProcedural() && assets.chromeCache()) {
+        ProceduralAssets::ChromeCache* cc = assets.chromeCache();
+        auto spriteW = [](const Sprite& s, float fb) {
+            return s.valid ? (s.logicalW > 0.0f ? s.logicalW : s.src.w) : fb;
+        };
+        auto spriteH = [](const Sprite& s, float fb) {
+            return s.valid ? (s.logicalH > 0.0f ? s.logicalH : s.src.h) : fb;
+        };
+        auto drawProcCaption = [&](const char* name, ProceduralAssets::CaptionKind kind,
+                                   float x, float y, float scale, float fbW, float fbH) {
+            const Sprite s = assets.sprite(name);
+            const float dw = spriteW(s, fbW) * scale;
+            const float dh = spriteH(s, fbH) * scale;
+            const int pw = std::max(8, int(std::lround(dw * rs)));
+            const int ph = std::max(8, int(std::lround(dh * rs)));
+            if (SDL_Texture* tex = cc->captionTexture(renderer_, kind, pw, ph)) {
+                SDL_FRect dst{x, y, dw, dh};
+                SDL_RenderTexture(renderer_, tex, nullptr, &dst);
+            }
+        };
+        auto drawProcAudio = [&](ProceduralAssets::AudioIconKind kind, const SDL_FRect& dst) {
+            const int pSz = std::max(12, int(std::lround(std::max(dst.w, dst.h) * rs)));
+            if (SDL_Texture* tex = cc->audioButtonTexture(renderer_, kind, pSz)) {
+                SDL_RenderTexture(renderer_, tex, nullptr, &dst);
+            }
+        };
+
+        drawProcCaption("scorecaption0", ProceduralAssets::CaptionKind::Score,
+                        view.scoreCap.x, view.scoreCap.y, view.captionScale, 156.0f, 62.0f);
+        drawProcCaption("previewcaption0", ProceduralAssets::CaptionKind::NextBallsStacked,
+                        view.previewCap.x, view.previewCap.y, view.captionScale, 111.0f, 84.0f);
+        if (game.timeBased()) {
+            drawProcCaption("timecaption0", ProceduralAssets::CaptionKind::TimeLeft,
+                            view.timeCap.x, view.timeCap.y, view.captionScale, 244.0f, 58.0f);
+        }
+        drawProcAudio(state.sfxOn ? ProceduralAssets::AudioIconKind::SoundOn
+                                  : ProceduralAssets::AudioIconKind::SoundOff,
+                      view.soundBtn);
+        drawProcAudio(state.musicOn ? ProceduralAssets::AudioIconKind::MusicOn
+                                    : ProceduralAssets::AudioIconKind::MusicOff,
+                      view.musicBtn);
+    } else if (!assets.hasOriginalArt()) {
         const int lblSz = baked ? 10 : std::clamp(int(std::lround(view.cell * 0.24f)), 11, 22);
         if (baked) {
             ui.drawText("SCORE", 10.0f, 120.0f, 10, SDL_Color{220, 230, 245, 200});
@@ -594,19 +640,34 @@ void BoardRenderer::drawHud(UiDraw& ui, const Assets& assets, const Game& game,
 
     if (state.showTouchControls) {
         const int btnFont = std::clamp(int(std::lround(view.cell * 0.28f)), 11, 26);
-        if (view.undoBtn.w > 0.0f && view.undoBtn.h > 0.0f) {
-            const std::string undoLabel = "Undo (" + std::to_string(game.undoLeft()) + ")";
-            ui.drawModernButton(view.undoBtn, undoLabel, btnFont,
-                                state.pressedTouchBtn == 0, false, false, !game.canUndo());
-        }
-        if (view.newBtn.w > 0.0f && view.newBtn.h > 0.0f) {
-            ui.drawModernButton(view.newBtn, "New", btnFont,
-                                state.pressedTouchBtn == 1, false, false, false);
-        }
-        if (view.menuBtn.w > 0.0f && view.menuBtn.h > 0.0f) {
-            ui.drawModernButton(view.menuBtn, "Menu", btnFont,
-                                state.pressedTouchBtn == 2, true, false, false);
-        }
+        auto drawTouchBtn = [&](const SDL_FRect& r, const std::string& label,
+                                bool pressed, bool primary, bool disabled) {
+            if (r.w <= 0.0f || r.h <= 0.0f) return;
+            if (assets.isProcedural() && assets.chromeCache()) {
+                using PK = ProceduralAssets::PanelKind;
+                const PK kind = disabled ? PK::ButtonDisabled
+                              : (pressed ? PK::ButtonPressed
+                              : (primary ? PK::ButtonPrimary : PK::ButtonNormal));
+                const int pw = std::max(8, int(std::lround(r.w * rs)));
+                const int ph = std::max(8, int(std::lround(r.h * rs)));
+                const float rad = std::clamp(11.0f * (view.cell / 80.0f) * rs, 3.0f, float(ph) * 0.45f);
+                if (SDL_Texture* tex = assets.chromeCache()->panelTexture(renderer_, kind, pw, ph, rad)) {
+                    SDL_RenderTexture(renderer_, tex, nullptr, &r);
+                }
+                const SDL_Color txtCol = disabled
+                    ? SDL_Color{178, 194, 214, 210}
+                    : SDL_Color{245, 250, 255, 255};
+                const float lh = ui.lineHeight(btnFont);
+                const float ty = r.y + (r.h - lh) * 0.5f + (pressed ? 1.0f : 0.0f);
+                ui.drawTextShadow(label, r.x + r.w * 0.5f, ty, btnFont, txtCol, 1);
+            } else {
+                ui.drawModernButton(r, label, btnFont, pressed, primary, false, disabled);
+            }
+        };
+        drawTouchBtn(view.undoBtn, "Undo (" + std::to_string(game.undoLeft()) + ")",
+                     state.pressedTouchBtn == 0, false, !game.canUndo());
+        drawTouchBtn(view.newBtn, "New", state.pressedTouchBtn == 1, false, false);
+        drawTouchBtn(view.menuBtn, "Menu", state.pressedTouchBtn == 2, true, false);
     }
 }
 
@@ -617,7 +678,9 @@ void BoardRenderer::render(UiDraw& ui, const Assets& assets, const Game& game,
     particleSteps_ = std::max(1, L.particleSteps);
 
     if (view.kind == ViewKind::Baked) {
-        if (assets.background()) {
+        if (assets.isProcedural()) {
+            Backdrop::draw(renderer_, assets, view, game.timeBased());
+        } else if (assets.background()) {
             SDL_FRect dst{0.0f, 0.0f, float(view.canvasW), float(view.canvasH)};
             SDL_RenderTexture(renderer_, assets.background(), nullptr, &dst);
         } else {
@@ -795,7 +858,38 @@ void BoardRenderer::render(UiDraw& ui, const Assets& assets, const Game& game,
     drawHud(ui, assets, game, state, view);
 
     const Sprite& title = sprites_.title;
-    if (title.valid && assets.titleTexture()) {
+    if (assets.isProcedural() && assets.chromeCache()) {
+        float rsx = 1.0f;
+        float rsy = 1.0f;
+        SDL_GetRenderScale(renderer_, &rsx, &rsy);
+        const float rs = std::clamp(std::max(rsx, rsy), 1.0f, 4.0f);
+        const float k = view.cell / 80.0f;
+        const bool useInline = (view.kind == ViewKind::Portrait) &&
+                               (view.menuBtn.x - view.titlePos.x - 130.0f * k > 230.0f * k);
+        SDL_FRect dst{};
+        ProceduralAssets::CaptionKind capKind = ProceduralAssets::CaptionKind::TitleStacked;
+        if (useInline) {
+            capKind = ProceduralAssets::CaptionKind::TitleInline;
+            const float maxW = std::max(180.0f * k, view.menuBtn.x - view.titlePos.x - 136.0f * k);
+            const float maxH = std::max(44.0f * k, view.menuBtn.h * 0.88f);
+            float baseW = 416.0f, baseH = 74.0f;
+            ProceduralAssets::ChromeCache::captionAspectSize(capKind, baseW, baseH);
+            const float s = std::min(maxW / baseW, maxH / baseH);
+            const float tw = baseW * s;
+            const float th = baseH * s;
+            const float ty = view.menuBtn.y + (view.menuBtn.h - th) * 0.5f;
+            dst = SDL_FRect{view.titlePos.x, ty, tw, th};
+        } else {
+            const float tw = (title.valid && title.logicalW > 0.0f ? title.logicalW : 287.0f) * view.titleScale;
+            const float th = (title.valid && title.logicalH > 0.0f ? title.logicalH : 170.0f) * view.titleScale;
+            dst = SDL_FRect{view.titlePos.x, view.titlePos.y, tw, th};
+        }
+        const int pw = std::max(16, int(std::lround(dst.w * rs)));
+        const int ph = std::max(12, int(std::lround(dst.h * rs)));
+        if (SDL_Texture* tex = assets.chromeCache()->captionTexture(renderer_, capKind, pw, ph)) {
+            SDL_RenderTexture(renderer_, tex, nullptr, &dst);
+        }
+    } else if (title.valid && assets.titleTexture()) {
         const float tw = (title.logicalW > 0.0f ? title.logicalW : title.src.w) * view.titleScale;
         const float th = (title.logicalH > 0.0f ? title.logicalH : title.src.h) * view.titleScale;
         SDL_FRect dst{view.titlePos.x, view.titlePos.y, tw, th};

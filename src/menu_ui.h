@@ -52,6 +52,7 @@ struct MenuCheckState {
     bool pathPreview = true;
     bool colorblind = false;
     bool reducedMotion = false;
+    bool proceduralGraphics = false;
     bool sfxOn = true;
     bool musicOn = true;
     float sfxVolume = 0.70f;

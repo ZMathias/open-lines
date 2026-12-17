@@ -4,8 +4,13 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
+
+namespace ProceduralAssets {
+class ChromeCache;
+}
 
 struct Texture {
     SDL_Texture* tex = nullptr;
@@ -120,7 +125,7 @@ struct AlsLayout {
 
 class Assets {
 public:
-    Assets() = default;
+    Assets();
     Assets(const Assets&) = delete;
     Assets& operator=(const Assets&) = delete;
     ~Assets();
@@ -132,12 +137,23 @@ public:
     // falls back to set2/set1; zero means "no display limit" (set3 first).
     bool load(SDL_Renderer* renderer, const std::string& dataDir,
               std::string* error = nullptr, int maxWidth = 0, int maxHeight = 0,
-              int preferredSet = 0);
+              int preferredSet = 0, bool procedural = false, float proceduralScale = 1.0f);
+
+    // Hot-swap between shipped sprite assets and the procedural pipeline
+    // without reloading audio, music, or shared hint/tutorial assets.
+    bool setProceduralMode(SDL_Renderer* renderer, bool procedural, int preferredSet = 0,
+                           int maxWidth = 0, int maxHeight = 0, float proceduralScale = 1.0f);
+
+    // Rebuild procedural textures when display/render scale tier changes.
+    bool ensureProceduralScale(SDL_Renderer* renderer, float scale);
 
     // Reload only set-specific visual textures (preserving sounds, music, and shared UI art).
     bool reloadGraphicsSet(SDL_Renderer* renderer, int preferredSet);
 
     bool hasOriginalArt() const { return originalArt_; }
+    bool isProcedural() const { return proceduralMode_; }
+    bool hasStyledArt() const { return originalArt_ || proceduralMode_; }
+    ProceduralAssets::ChromeCache* chromeCache() const { return chromeCache_.get(); }
     const AlsLayout& layout() const { return layout_; }
     SDL_Texture* background() const { return background_.tex; }
     SDL_Texture* sheet() const { return sheet_.tex; }
@@ -172,8 +188,11 @@ public:
 private:
     bool loadSetVisuals(SDL_Renderer* renderer, const std::string& dataDir,
                         int maxWidth, int maxHeight, int preferredSet);
+    bool loadProceduralSet(SDL_Renderer* renderer, int preferredSet,
+                           int maxWidth, int maxHeight, float scale);
     bool loadOriginal(SDL_Renderer* renderer, const std::string& dataDir,
                       int maxWidth, int maxHeight, int preferredSet);
+    void loadSharedAux(SDL_Renderer* renderer, const std::string& dataDir);
     void makePlaceholder(SDL_Renderer* renderer);
     void destroySetVisuals();
     void destroySharedVisuals();
@@ -182,6 +201,9 @@ private:
     SDL_Renderer* renderer_ = nullptr;
     std::string dataDir_;
     bool originalArt_ = false;
+    bool proceduralMode_ = false;
+    float proceduralScale_ = 1.0f;
+    std::unique_ptr<ProceduralAssets::ChromeCache> chromeCache_;
     AlsLayout layout_;
     Texture background_; // scaled to backgroundW x backgroundH
     Texture sheet_;      // full-resolution layout sheet

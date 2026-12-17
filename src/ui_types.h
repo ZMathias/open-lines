@@ -215,6 +215,7 @@ struct UserSettings {
     bool colorblind = false;
     bool reducedMotion = false;
     bool pathPreview = true;
+    bool proceduralGraphics = false;
     std::string assetPack;
     std::string lastPlayerName;
     bool personalLetterShown = false;
@@ -330,6 +331,8 @@ enum MenuId {
     MenuPathPreview = 1311,
     MenuColorblind = 1312,
     MenuReducedMotion = 1313,
+    MenuPipelineAssets = 1314,
+    MenuPipelineProcedural = 1315,
     MenuAssetPackBase = 1320, // 1320..1349 dynamic asset pack selector
     MenuAssetPackMax = 1349,
 

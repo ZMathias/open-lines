@@ -24,6 +24,7 @@ set(ARCADELINES_SOURCES
     src/menu_ui.cpp
     src/persistence.cpp
     src/platform.cpp
+    src/procedural_assets.cpp
     src/touch_menu.cpp
     src/ui_draw.cpp
     src/view_metrics.cpp

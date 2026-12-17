@@ -59,6 +59,7 @@ private:
     void refreshDisplayMetrics();
     void applyWindowSize();
     void setGraphicsSize(int set);
+    void setGraphicsPipeline(bool procedural);
     void refreshAssetPacks();
     void setAssetPack(int index);
 

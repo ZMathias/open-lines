@@ -16,9 +16,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             build-essential cmake ninja-build pkg-config curl zip unzip tar \
-            autoconf autoconf-archive automake libtool \
+            autoconf autoconf-archive automake libtool libltdl-dev \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev \
-            libxi-dev libxss-dev libxkbcommon-dev libwayland-dev \
+            libxi-dev libxss-dev libxkbcommon-dev libxtst-dev \
+            libxcb-render-util0-dev libwayland-dev \
             libegl1-mesa-dev libgles2-mesa-dev libgl-dev \
             libpulse-dev libasound2-dev libdbus-1-dev libudev-dev
 
@@ -29,7 +30,10 @@ jobs:
             ~/vcpkg
             ~/.cache/vcpkg
             build/vcpkg_installed
-          key: vcpkg-linux-${{ hashFiles('vcpkg.json') }}
+          key: vcpkg-linux-${{ hashFiles('vcpkg.json', '.github/vcpkg-triplets/x64-linux.cmake') }}
+          restore-keys: |
+            vcpkg-linux-
+          save-always: true
 
       - name: Bootstrap vcpkg
         run: |
@@ -45,7 +49,8 @@ jobs:
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_TOOLCHAIN_FILE="$HOME/vcpkg/scripts/buildsystems/vcpkg.cmake" \
-            -DVCPKG_TARGET_TRIPLET=x64-linux
+            -DVCPKG_TARGET_TRIPLET=x64-linux \
+            -DVCPKG_OVERLAY_TRIPLETS="${{ github.workspace }}/.github/vcpkg-triplets"
           cmake --build build -j
           ctest --test-dir build --output-on-failure
 
@@ -69,8 +74,13 @@ jobs:
       - name: Cache vcpkg dependencies
         uses: actions/cache@v4
         with:
-          path: vcpkg_installed
-          key: vcpkg-win-${{ hashFiles('vcpkg.json') }}
+          path: |
+            build-windows/vcpkg_installed
+            ~/AppData/Local/vcpkg/archives
+          key: vcpkg-win-${{ hashFiles('vcpkg.json', '.github/vcpkg-triplets/x64-windows.cmake') }}
+          restore-keys: |
+            vcpkg-win-
+          save-always: true
 
       - name: Configure, build, and test
         shell: cmd
@@ -79,7 +89,8 @@ jobs:
         run: |
           cmake -S . -B build-windows ^
             -DCMAKE_TOOLCHAIN_FILE="%VCPKG_INSTALLATION_ROOT%\scripts\buildsystems\vcpkg.cmake" ^
-            -DVCPKG_TARGET_TRIPLET=x64-windows
+            -DVCPKG_TARGET_TRIPLET=x64-windows ^
+            -DVCPKG_OVERLAY_TRIPLETS="${{ github.workspace }}/.github/vcpkg-triplets"
           cmake --build build-windows --config Release -j
           ctest --test-dir build-windows -C Release --output-on-failure
 

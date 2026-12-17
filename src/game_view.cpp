@@ -27,6 +27,26 @@ GameView makeBakedView(const AlsLayout& L, bool timeBased, const ViewInputs& in)
     const float boardSide = float(Game::N) * v.cell;
     v.boardRect = SDL_FRect{float(L.boardX), float(L.boardY), boardSide, boardSide};
 
+    const float bwScale = (L.timeBewellScale > 0.0f) ? L.timeBewellScale : 1.0f;
+    v.bezelDst = SDL_FRect{
+        v.boardRect.x - 10.0f * bwScale,
+        v.boardRect.y - 11.0f * bwScale,
+        boardSide + 20.0f * bwScale,
+        boardSide + 20.0f * bwScale
+    };
+    v.scorePlate = SDL_FRect{
+        std::round(26.0f * bwScale),
+        std::round(266.0f * bwScale),
+        std::round(264.0f * bwScale),
+        std::round(83.0f * bwScale)
+    };
+    v.previewPlate = SDL_FRect{
+        std::round(1099.0f * bwScale),
+        std::round(132.0f * bwScale),
+        std::round(132.0f * bwScale),
+        std::round(708.0f * bwScale)
+    };
+
     v.scoreNum = SDL_FPoint{float(L.scoreX), float(L.scoreY)};
     v.timeNum = SDL_FPoint{float(L.timeX), float(L.timeY)};
     v.scoreTextScale = 0.92f;
@@ -35,7 +55,6 @@ GameView makeBakedView(const AlsLayout& L, bool timeBased, const ViewInputs& in)
     v.previewCap = SDL_FPoint{float(L.previewCaptionX), float(L.previewCaptionY)};
     v.captionScale = 1.0f;
 
-    const float bwScale = (L.timeBewellScale > 0.0f) ? L.timeBewellScale : 1.0f;
     v.timePlate = SDL_FRect{float(L.timeBewellX), float(L.timeBewellY),
                             std::round(281.0f * bwScale), std::round(103.0f * bwScale)};
 

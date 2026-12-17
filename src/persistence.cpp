@@ -430,6 +430,7 @@ bool loadSettings(const std::string& prefPath, UserSettings& out, int& selectedL
         else if (k == "reduced_motion") parseBool(v, out.reducedMotion);
         else if (k == "show_hints") parseBool(v, out.showHints);
         else if (k == "path_preview") parseBool(v, out.pathPreview);
+        else if (k == "procedural_graphics") parseBool(v, out.proceduralGraphics);
         else if (k == "asset_pack") out.assetPack = stripNewlines(v);
         else if (k == "last_player_name") out.lastPlayerName = stripNewlines(v);
         else if (k == "personal_letter_shown") parseBool(v, out.personalLetterShown);
@@ -493,6 +494,7 @@ bool saveSettings(const std::string& prefPath, const UserSettings& settings, int
     f << "reduced_motion=" << (clean.reducedMotion ? 1 : 0) << '\n';
     f << "show_hints=" << (clean.showHints ? 1 : 0) << '\n';
     f << "path_preview=" << (clean.pathPreview ? 1 : 0) << '\n';
+    f << "procedural_graphics=" << (clean.proceduralGraphics ? 1 : 0) << '\n';
     f << "asset_pack=" << clean.assetPack << '\n';
     f << "last_player_name=" << clean.lastPlayerName << '\n';
     f << "personal_letter_shown=" << (clean.personalLetterShown ? 1 : 0) << '\n';

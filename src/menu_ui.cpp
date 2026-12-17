@@ -69,6 +69,13 @@ MenuCheckKind entryCheckKind(const MenuEntry& entry, const MenuCheckState& state
     if (id == MenuSize2) return pref == 2 ? MenuCheckKind::RadioExact : MenuCheckKind::None;
     if (id == MenuSize3) return pref == 3 ? MenuCheckKind::RadioExact : MenuCheckKind::None;
 
+    if (id == MenuPipelineAssets) {
+        return !state.proceduralGraphics ? MenuCheckKind::RadioExact : MenuCheckKind::None;
+    }
+    if (id == MenuPipelineProcedural) {
+        return state.proceduralGraphics ? MenuCheckKind::RadioExact : MenuCheckKind::None;
+    }
+
     if (id >= MenuAssetPackBase && id <= MenuAssetPackMax) {
         return ((id - MenuAssetPackBase) == state.selectedAssetPack)
             ? MenuCheckKind::RadioExact
@@ -93,6 +100,9 @@ std::string entrySecondaryTag(const MenuEntry& entry, const MenuCheckState& stat
         return "Set " + std::to_string(state.activeSizeSet);
     }
     if (!entry.children.empty()) {
+        if (entry.label == "Graphics Pipeline") {
+            return state.proceduralGraphics ? "Procedural" : "Assets";
+        }
         if (entry.label == "Graphics Size") {
             if (state.preferredSet == 1) return "Set 1";
             if (state.preferredSet == 2) return "Set 2";
@@ -151,6 +161,10 @@ std::vector<MenuEntry> makeMenuModel() {
             {"Show Hints During Game", MenuShowHints},
         }},
         {"St&yle", 0, {
+            {"Graphics Pipeline", 0, {
+                {"Sprite Assets", MenuPipelineAssets},
+                {"Procedural Vector", MenuPipelineProcedural},
+            }},
             {"Graphics Size", 0, {
                 {"Auto (Fit Display)", MenuSizeAuto},
                 {"Small (Set 1)", MenuSize1},

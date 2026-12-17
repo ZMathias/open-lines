@@ -2,6 +2,7 @@
 #include "stb_image.h"
 
 #include "assets.h"
+#include "procedural_assets.h"
 
 #include <vorbis/vorbisfile.h>
 
@@ -370,6 +371,8 @@ void addSprite(AlsLayout& l, const std::string& name, int x, int y, int w, int h
 
 } // namespace
 
+Assets::Assets() = default;
+
 Assets::~Assets() {
     destroy();
 }
@@ -388,6 +391,7 @@ void Assets::destroySetVisuals() {
     if (glow_.tex) SDL_DestroyTexture(glow_.tex);
     if (particle_.tex) SDL_DestroyTexture(particle_.tex);
     if (cloud_.tex) SDL_DestroyTexture(cloud_.tex);
+    if (chromeCache_) chromeCache_->clear();
     background_ = {};
     sheet_ = {};
     balls_ = {};
@@ -424,6 +428,8 @@ void Assets::destroy() {
     sounds_.clear();
     musicData_.clear();
     originalArt_ = false;
+    proceduralMode_ = false;
+    proceduralScale_ = 1.0f;
     renderer_ = nullptr;
 }
 
@@ -485,12 +491,29 @@ const Texture& Assets::personalArt(int index) const {
 }
 
 bool Assets::load(SDL_Renderer* renderer, const std::string& dataDir, std::string* error,
-                  int maxWidth, int maxHeight, int preferredSet) {
+                  int maxWidth, int maxHeight, int preferredSet, bool procedural,
+                  float proceduralScale) {
     // Reloading a different graphics size must not leak the old textures or
     // leave stale SoundData pointers in the audio mixer.
     destroy();
     renderer_ = renderer;
     dataDir_ = dataDir;
+    if (!chromeCache_) {
+        chromeCache_ = std::make_unique<ProceduralAssets::ChromeCache>();
+    }
+    if (procedural) {
+        if (!dataDir_.empty()) {
+            loadSharedAux(renderer, dataDir_);
+        }
+        proceduralMode_ = loadProceduralSet(renderer, preferredSet, maxWidth, maxHeight, proceduralScale);
+        if (!proceduralMode_) {
+            makePlaceholder(renderer);
+            if (error) *error = "Failed to build procedural graphics; using placeholder art.";
+        } else if (error) {
+            *error = "";
+        }
+        return true;
+    }
     originalArt_ = loadOriginal(renderer, dataDir, maxWidth, maxHeight, preferredSet);
     if (!originalArt_) {
         destroy();
@@ -502,8 +525,110 @@ bool Assets::load(SDL_Renderer* renderer, const std::string& dataDir, std::strin
     return true;
 }
 
+bool Assets::setProceduralMode(SDL_Renderer* renderer, bool procedural, int preferredSet,
+                               int maxWidth, int maxHeight, float proceduralScale) {
+    if (!renderer) return false;
+    renderer_ = renderer;
+    if (!chromeCache_) {
+        chromeCache_ = std::make_unique<ProceduralAssets::ChromeCache>();
+    }
+    if (procedural) {
+        if (sounds_.empty() && musicData_.empty() && !dataDir_.empty()) {
+            loadSharedAux(renderer, dataDir_);
+        }
+        originalArt_ = false;
+        proceduralMode_ = loadProceduralSet(renderer, preferredSet, maxWidth, maxHeight, proceduralScale);
+        return proceduralMode_;
+    }
+
+    proceduralMode_ = false;
+    destroySetVisuals();
+    if (gameOver_.tex) {
+        SDL_DestroyTexture(gameOver_.tex);
+        gameOver_ = {};
+    }
+    if (!dataDir_.empty() && loadSetVisuals(renderer, dataDir_, maxWidth, maxHeight, preferredSet)) {
+        originalArt_ = true;
+        Image gameOver;
+        if (loadImage(dataDir_ + "/resources/gameover.jpg", gameOver)) {
+            gameOver_.tex = makeTexture(renderer, gameOver.px.data(), gameOver.w, gameOver.h,
+                                        SDL_SCALEMODE_LINEAR);
+            gameOver_.w = gameOver.w;
+            gameOver_.h = gameOver.h;
+        }
+        if (sounds_.empty() && musicData_.empty()) {
+            loadSharedAux(renderer, dataDir_);
+        }
+        return true;
+    }
+    originalArt_ = false;
+    makePlaceholder(renderer);
+    return false;
+}
+
+bool Assets::ensureProceduralScale(SDL_Renderer* renderer, float scale) {
+    if (!proceduralMode_ || !renderer) return false;
+    const float clamped = std::clamp(scale, 1.0f, 3.0f);
+    const float q = (clamped <= 1.25f) ? 1.0f : (clamped <= 1.75f ? 1.5f : (clamped <= 2.4f ? 2.0f : 3.0f));
+    if (std::abs(q - proceduralScale_) < 0.05f) return false;
+    renderer_ = renderer;
+    return loadProceduralSet(renderer, layout_.sizeSet, 0, 0, q);
+}
+
+bool Assets::loadProceduralSet(SDL_Renderer* renderer, int preferredSet,
+                               int maxWidth, int maxHeight, float scale) {
+    int targetSet = (preferredSet >= 1 && preferredSet <= 3) ? preferredSet : 0;
+    if (targetSet == 0) {
+        struct Cand { int set, w, h; };
+        static constexpr Cand cands[3] = {{3, 1273, 890}, {2, 913, 638}, {1, 578, 404}};
+        if (maxWidth > 0 && maxHeight > 0) {
+            for (const auto& c : cands) {
+                if (c.w <= maxWidth && c.h <= maxHeight) {
+                    targetSet = c.set;
+                    break;
+                }
+            }
+        }
+        if (targetSet == 0) targetSet = (maxWidth > 0 && maxHeight > 0) ? 1 : 3;
+    }
+    const float clamped = std::clamp(scale, 1.0f, 3.0f);
+    const float q = (clamped <= 1.25f) ? 1.0f : (clamped <= 1.75f ? 1.5f : (clamped <= 2.4f ? 2.0f : 3.0f));
+
+    ProceduralAssets::SynthesizedSet synth;
+    if (!ProceduralAssets::buildSet(renderer, targetSet, q, synth)) {
+        return false;
+    }
+
+    destroySetVisuals();
+    if (gameOver_.tex) {
+        SDL_DestroyTexture(gameOver_.tex);
+        gameOver_ = {};
+    }
+    layout_ = std::move(synth.layout);
+    background_ = synth.background;
+    sheet_ = synth.sheet;
+    balls_ = synth.balls;
+    font_ = synth.font;
+    title_ = synth.title;
+    glitzern_ = synth.glitzern;
+    glow_ = synth.glow;
+    particle_ = synth.particle;
+    cloud_ = synth.cloud;
+    gameOver_ = synth.gameOver;
+    proceduralScale_ = q;
+    return true;
+}
+
 bool Assets::reloadGraphicsSet(SDL_Renderer* renderer, int preferredSet) {
-    if (!originalArt_ || !renderer || dataDir_.empty()) return false;
+    if (!renderer) return false;
+    if (proceduralMode_) {
+        if (preferredSet >= 1 && preferredSet <= 3 && layout_.sizeSet == preferredSet) {
+            return true;
+        }
+        renderer_ = renderer;
+        return loadProceduralSet(renderer, preferredSet, 0, 0, proceduralScale_);
+    }
+    if (!originalArt_ || dataDir_.empty()) return false;
     if (preferredSet >= 1 && preferredSet <= 3 && layout_.sizeSet == preferredSet) {
         return true;
     }
@@ -1113,35 +1238,8 @@ bool Assets::loadSetVisuals(SDL_Renderer* renderer, const std::string& dir,
 #endif
 }
 
-bool Assets::loadOriginal(SDL_Renderer* renderer, const std::string& dir,
-                          int maxWidth, int maxHeight, int preferredSet) {
-    if (!loadSetVisuals(renderer, dir, maxWidth, maxHeight, preferredSet)) {
-        return false;
-    }
-
+void Assets::loadSharedAux(SDL_Renderer* renderer, const std::string& dir) {
     const std::string resDir = dir + "/resources/";
-
-    // Original TMainForm splash art (400x240 in the 1.81 assets).
-    Image splash;
-    if (loadImage(resDir + "splashscreen0.jpg", splash)) {
-        splash_.tex = makeTexture(renderer, splash.px.data(), splash.w, splash.h);
-        // The splash is a rendered JPEG, not pixel art; smooth scaling keeps it
-        // from looking blocky when the launcher fills a 4K window.
-        if (splash_.tex) SDL_SetTextureScaleMode(splash_.tex, SDL_SCALEMODE_LINEAR);
-        splash_.w = splash.w;
-        splash_.h = splash.h;
-    }
-
-    // "Game Over!" banner extracted from TGAMEOVERFORM.Image1.Picture.  It is
-    // a runtime JPEG rather than a file in resources/, so a missing copy only
-    // disables the bitmap and leaves the text fallback in drawGameOver().
-    Image gameOver;
-    if (loadImage(resDir + "gameover.jpg", gameOver)) {
-        gameOver_.tex = makeTexture(renderer, gameOver.px.data(), gameOver.w, gameOver.h,
-                                    SDL_SCALEMODE_LINEAR);
-        gameOver_.w = gameOver.w;
-        gameOver_.h = gameOver.h;
-    }
 
     // Optional hint illustrations in <dataDir>/hints/.
     {
@@ -1191,6 +1289,34 @@ bool Assets::loadOriginal(SDL_Renderer* renderer, const std::string& dir,
 
     // Music
     musicData_ = readBytes(dir + "/sound/Cosmic.XM");
+}
+
+bool Assets::loadOriginal(SDL_Renderer* renderer, const std::string& dir,
+                          int maxWidth, int maxHeight, int preferredSet) {
+    if (!loadSetVisuals(renderer, dir, maxWidth, maxHeight, preferredSet)) {
+        return false;
+    }
+
+    const std::string resDir = dir + "/resources/";
+
+    // Original TMainForm splash art (400x240 in the 1.81 assets).
+    Image splash;
+    if (loadImage(resDir + "splashscreen0.jpg", splash)) {
+        splash_.tex = makeTexture(renderer, splash.px.data(), splash.w, splash.h);
+        if (splash_.tex) SDL_SetTextureScaleMode(splash_.tex, SDL_SCALEMODE_LINEAR);
+        splash_.w = splash.w;
+        splash_.h = splash.h;
+    }
+
+    Image gameOver;
+    if (loadImage(resDir + "gameover.jpg", gameOver)) {
+        gameOver_.tex = makeTexture(renderer, gameOver.px.data(), gameOver.w, gameOver.h,
+                                    SDL_SCALEMODE_LINEAR);
+        gameOver_.w = gameOver.w;
+        gameOver_.h = gameOver.h;
+    }
+
+    loadSharedAux(renderer, dir);
 
 #ifdef __ANDROID__
     return sheet_.tex && balls_.tex;
