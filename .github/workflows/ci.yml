@@ -16,42 +16,14 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            build-essential cmake ninja-build pkg-config curl zip unzip tar \
-            autoconf autoconf-archive automake libtool libltdl-dev \
-            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev \
-            libxi-dev libxss-dev libxkbcommon-dev libxtst-dev \
-            libxcb-render-util0-dev libwayland-dev \
-            libegl1-mesa-dev libgles2-mesa-dev libgl-dev \
-            libpulse-dev libasound2-dev libdbus-1-dev libudev-dev
-
-      - name: Cache vcpkg
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/vcpkg
-            ~/.cache/vcpkg
-            build/vcpkg_installed
-          key: vcpkg-linux-${{ hashFiles('vcpkg.json', '.github/vcpkg-triplets/x64-linux.cmake') }}
-          restore-keys: |
-            vcpkg-linux-
-          save-always: true
-
-      - name: Bootstrap vcpkg
-        run: |
-          if [ ! -x "$HOME/vcpkg/vcpkg" ]; then
-            git clone --depth 1 https://github.com/microsoft/vcpkg.git "$HOME/vcpkg"
-            "$HOME/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
-          fi
+            build-essential cmake ninja-build pkg-config \
+            libsdl3-dev libsdl3-ttf-dev libopenmpt-dev libvorbis-dev
 
       - name: Configure, build, and test
         env:
           SDL_VIDEODRIVER: offscreen
         run: |
-          cmake -S . -B build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_TOOLCHAIN_FILE="$HOME/vcpkg/scripts/buildsystems/vcpkg.cmake" \
-            -DVCPKG_TARGET_TRIPLET=x64-linux \
-            -DVCPKG_OVERLAY_TRIPLETS="${{ github.workspace }}/.github/vcpkg-triplets"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build -j
           ctest --test-dir build --output-on-failure
 
