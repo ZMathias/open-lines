@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
 
 jobs:
@@ -161,6 +162,8 @@ jobs:
   package:
     needs: [linux, windows, android]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Download platform packages
         uses: actions/download-artifact@v4
@@ -174,3 +177,33 @@ jobs:
         with:
           name: packaged
           path: packaged/
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG="${{ github.ref_name }}"
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              gh release upload "$TAG" packaged/* --clobber
+            else
+              gh release create "$TAG" packaged/* --generate-notes
+            fi
+          else
+            TAG="nightly"
+            NOTES="Rolling build from \`main\` (\`${{ github.sha }}\`)."
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              gh api "repos/${{ github.repository }}/git/refs/tags/$TAG" \
+                -X PATCH -f sha="${{ github.sha }}" -F force=true
+              gh release upload "$TAG" packaged/* --clobber
+              gh release edit "$TAG" --notes "$NOTES"
+            else
+              gh release create "$TAG" packaged/* \
+                --title "Latest CI Build (Nightly)" \
+                --notes "$NOTES" \
+                --target "${{ github.sha }}" \
+                --prerelease
+            fi
+          fi
